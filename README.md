@@ -11,6 +11,9 @@ addon's `manifest.json` link, exactly like in Stremio or the Nuvio apps.
 With zero addons it ships a clearly labeled demo catalog with public sample
 videos so every screen works out of the box.
 
+**Live:** https://luis-ota.github.io/nuvio-web/ — open it in Safari on your
+iPhone and Add to Home Screen.
+
 ## Run it
 
 Requires [Bun](https://bun.sh) (this project never uses npm/node/pnpm).
@@ -56,9 +59,10 @@ Honest limitations, by design:
 - **Some stream formats can't play on iPhone Safari** (e.g. MKV/AC3/Dolby
   Vision files). The player falls back gracefully and tells you to pick
   another source.
-- **Your library is local.** My List, history, and watch progress are stored
-  on this device (export/import lives in Settings). Cloud profiles/sync —
-  a headline Nuvio feature on native apps — is future work, not faked here.
+- **Sync connects to the official Nuvio account.** Sign in with the same
+  account as the official app and addons, My List, watch progress, and
+  history sync both ways (Settings → Official Nuvio app). A self-hosted
+  sync server can be configured there too. The demo catalog is never synced.
 
 ## What's inside
 
@@ -75,9 +79,9 @@ Honest limitations, by design:
   playback speed, resume saving every 5s, next-episode autoplay prompt,
   keyboard shortcuts on desktop.
 - **Library** — Continue Watching, My List, History, export/import/clear.
-- **Settings** — addon manager (install/enable/remove, masked URLs so
-  credential-bearing links aren't displayed), CORS proxy, iPhone install
-  help, library backup.
+- **Settings** — official-app account sync, addon manager
+  (install/enable/remove, masked URLs so credential-bearing links aren't
+  displayed), CORS proxy, iPhone install help, library backup.
 
 ## Stack
 
