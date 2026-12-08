@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   Copy,
+  Cpu,
   ExternalLink,
   HardDrive,
   Info,
@@ -17,7 +18,11 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { addonSupportsResource, fetchMeta } from '../lib/addon-client';
+import {
+  addonSupportsResource,
+  fetchMeta,
+  subscribeStreamingServers,
+} from '../lib/addon-client';
 import { enabledAddons } from '../lib/addon-store';
 import { getDemoMeta, isDemoId } from '../lib/demo';
 import {
@@ -34,6 +39,11 @@ import {
   type AggregateResult,
   type EnrichedStream,
 } from '../lib/streams';
+import {
+  isUnkernelSupported,
+  startUnkernelServer,
+  useUnkernelState,
+} from '../lib/unkernel-server';
 import type { Meta, VideoEpisode } from '../lib/types';
 
 type StreamFilter = 'all' | 'playable' | '4k' | '1080p' | '720p';
@@ -89,6 +99,9 @@ export default function DetailScreen({
   id: string;
 }) {
   const library = useLibrary();
+  const unkernel = useUnkernelState();
+  const unkernelSupported = isUnkernelSupported();
+  const [serverEpoch, setServerEpoch] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -104,6 +117,8 @@ export default function DetailScreen({
   const [streamsHighlighted, setStreamsHighlighted] = useState(false);
 
   const streamsSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => subscribeStreamingServers(() => setServerEpoch((e) => e + 1)), []);
 
   const handleBack = useCallback(() => {
     if (window.history.length > 1) {
@@ -207,7 +222,7 @@ export default function DetailScreen({
     return () => {
       cancelled = true;
     };
-  }, [meta, selectedVideo]);
+  }, [meta, selectedVideo, serverEpoch]);
 
   const playEnriched = useCallback(
     (stream: EnrichedStream) => {
@@ -700,14 +715,38 @@ export default function DetailScreen({
                     Streaming Server in Settings, use a debrid-configured addon, or open a magnet
                     link below in your torrent client.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/settings')}
-                    className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3.5 text-xs font-semibold text-[var(--color-text)] ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
-                  >
-                    <Server className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
-                    Configure Streaming Server
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {unkernelSupported && (
+                      <button
+                        type="button"
+                        disabled={
+                          unkernel.status === 'booting' || unkernel.status === 'installing'
+                        }
+                        onClick={() => void startUnkernelServer().catch(() => undefined)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-3.5 text-xs font-semibold text-[var(--color-accent-ink)] transition active:scale-95 disabled:opacity-60"
+                      >
+                        {unkernel.status === 'booting' || unkernel.status === 'installing' ? (
+                          <>
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            {unkernel.status === 'booting' ? 'Booting VM...' : 'Installing...'}
+                          </>
+                        ) : (
+                          <>
+                            <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                            Start In-Browser VM
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate('/settings')}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3.5 text-xs font-semibold text-[var(--color-text)] ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
+                    >
+                      <Server className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                      Configure Streaming Server
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

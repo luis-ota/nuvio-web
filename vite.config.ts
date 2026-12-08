@@ -5,6 +5,9 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: './',
+  optimizeDeps: {
+    exclude: ['unkernel'],
+  },
   build: {
     target: ['safari14', 'es2020'],
     cssTarget: 'safari14',

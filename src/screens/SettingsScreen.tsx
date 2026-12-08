@@ -4,17 +4,21 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Cpu,
   Database,
   Download,
   Globe,
   Info,
   LogOut,
   Palette,
+  Play,
   Plus,
   Puzzle,
   RefreshCw,
   Server,
   Smartphone,
+  Square,
+  Terminal,
   Trash2,
   Upload,
   User,
@@ -60,6 +64,14 @@ import {
   setAmoledMode,
   useThemeSettings,
 } from '../lib/theme-store';
+import {
+  getWispUrl,
+  isUnkernelSupported,
+  setWispUrl,
+  startUnkernelServer,
+  stopUnkernelServer,
+  useUnkernelState,
+} from '../lib/unkernel-server';
 
 const ADDON_PRESETS = [
   { label: 'Cinemeta (catalogs)', url: 'https://v3-cinemeta.strem.io/manifest.json' },
@@ -90,6 +102,18 @@ export default function SettingsScreen() {
   const addons = useAddons();
   const theme = useThemeSettings();
   const sync = useNuvioSyncState();
+  const unkernel = useUnkernelState();
+  const unkernelSupported = isUnkernelSupported();
+  const [wispInput, setWispInput] = useState(() => getWispUrl());
+  const [vmProbe, setVmProbe] = useState<{ ok: boolean; latencyMs: number } | null>(null);
+  const [vmProbing, setVmProbing] = useState(false);
+  const logsPreRef = useRef<HTMLPreElement | null>(null);
+
+  useEffect(() => {
+    if (logsPreRef.current) {
+      logsPreRef.current.scrollTop = logsPreRef.current.scrollHeight;
+    }
+  }, [unkernel.logs.length]);
 
   const [manifestInput, setManifestInput] = useState('');
   const [installBusy, setInstallBusy] = useState(false);
@@ -728,6 +752,195 @@ export default function SettingsScreen() {
                 3. Tap <strong className="text-[var(--color-text)]">Add</strong> for full-screen playback and persistent storage.
               </li>
             </ol>
+          )}
+        </section>
+
+        {/* In-Browser Streaming Server (Unkernel · Chrome) */}
+        <section className={cardClass} aria-labelledby="unkernel-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Cpu className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+              <h2 id="unkernel-heading" className="text-base font-semibold">
+                In-Browser Streaming Server (Unkernel · Chrome)
+              </h2>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                unkernel.status === 'running'
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30'
+                  : unkernel.status === 'error'
+                    ? 'bg-red-500/15 text-red-200 ring-1 ring-red-400/30'
+                    : unkernel.status === 'booting' || unkernel.status === 'installing'
+                      ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/30'
+                      : 'bg-white/10 text-[var(--color-dim)]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  unkernel.status === 'running'
+                    ? 'bg-emerald-400'
+                    : unkernel.status === 'error'
+                      ? 'bg-red-400'
+                      : unkernel.status === 'booting' || unkernel.status === 'installing'
+                        ? 'animate-pulse bg-amber-300'
+                        : 'bg-[var(--color-dim)]'
+                }`}
+                aria-hidden="true"
+              />
+              {unkernel.status === 'running'
+                ? 'Running'
+                : unkernel.status === 'booting'
+                  ? 'Booting'
+                  : unkernel.status === 'installing'
+                    ? 'Installing'
+                    : unkernel.status === 'error'
+                      ? 'Error'
+                      : 'Idle'}
+            </span>
+          </div>
+
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Boot an Alpine Linux WebAssembly VM directly in Chrome to run a local torrent
+            streaming server on{' '}
+            <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
+              127.0.0.1:11470
+            </code>
+            . Requires a Wisp WebSocket proxy for P2P TCP/UDP.
+          </p>
+
+          {!unkernelSupported ? (
+            <div className="mt-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5 text-xs text-[var(--color-dim)]">
+              Requires Chrome / Edge 137+ (WebAssembly JSPI)
+            </div>
+          ) : (
+            <div className="mt-3.5 space-y-3">
+              {unkernel.stage && (
+                <p className="text-xs font-medium text-[var(--color-text)]">{unkernel.stage}</p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {unkernel.status === 'running' ||
+                unkernel.status === 'booting' ||
+                unkernel.status === 'installing' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVmProbe(null);
+                      void stopUnkernelServer();
+                    }}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-semibold text-[var(--color-text)]"
+                  >
+                    {unkernel.status === 'booting' || unkernel.status === 'installing' ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    )}
+                    Stop VM
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVmProbe(null);
+                      void startUnkernelServer().catch(() => undefined);
+                    }}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    Start VM
+                  </button>
+                )}
+
+                {unkernel.serverUrl && (
+                  <button
+                    type="button"
+                    disabled={vmProbing}
+                    onClick={() => {
+                      const target = unkernel.serverUrl;
+                      if (!target) return;
+                      setVmProbing(true);
+                      void probeStreamingServer(target)
+                        .then((res) => setVmProbe(res))
+                        .finally(() => setVmProbing(false));
+                    }}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)] disabled:opacity-40"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${vmProbing ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    Test VM endpoint
+                  </button>
+                )}
+
+                {vmProbe && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-dim)]">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        vmProbe.ok ? 'bg-emerald-400' : 'bg-red-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {vmProbe.ok ? `200 OK (${vmProbe.latencyMs} ms)` : 'Offline'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                <label className="min-w-0 flex-1">
+                  <span className="mb-1 block text-xs text-[var(--color-dim)]">
+                    Wisp Proxy URL (wss://)
+                  </span>
+                  <input
+                    value={wispInput}
+                    onChange={(e) => setWispInput(e.target.value)}
+                    type="url"
+                    inputMode="url"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="wss://wisp.unkernel.dev:6680/"
+                    className={inputClass}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWispUrl(wispInput);
+                    setWispInput(getWispUrl());
+                    setMessage('Wisp proxy URL saved.');
+                  }}
+                  className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-semibold text-[var(--color-text)]"
+                >
+                  Save Wisp
+                </button>
+              </div>
+            </div>
+          )}
+
+          {unkernel.error && (
+            <p
+              role="alert"
+              className="mt-3 flex items-start gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{unkernel.error}</span>
+            </p>
+          )}
+
+          {unkernel.logs.length > 0 && (
+            <details className="mt-3" open={unkernel.status === 'error'}>
+              <summary className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--color-dim)] hover:text-[var(--color-text)]">
+                <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                Live boot logs ({unkernel.logs.length} lines)
+              </summary>
+              <pre
+                ref={logsPreRef}
+                className="mt-2 max-h-48 max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-[var(--color-line)] bg-black/60 p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
+              >
+                {unkernel.logs.join('\n')}
+              </pre>
+            </details>
           )}
         </section>
 

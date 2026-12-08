@@ -39,6 +39,31 @@ function normalizeHttpUrl(raw: string): string | null {
   }
 }
 
+let runtimeStreamingServer: string | null = null;
+const streamingServerListeners = new Set<() => void>();
+
+function notifyStreamingServers(): void {
+  streamingServerListeners.forEach((fn) => fn());
+}
+
+export function subscribeStreamingServers(fn: () => void): () => void {
+  streamingServerListeners.add(fn);
+  return () => {
+    streamingServerListeners.delete(fn);
+  };
+}
+
+export function getRuntimeStreamingServer(): string | null {
+  return runtimeStreamingServer;
+}
+
+export function setRuntimeStreamingServer(url: string | null): void {
+  const next = url ? normalizeHttpUrl(url) : null;
+  if (runtimeStreamingServer === next) return;
+  runtimeStreamingServer = next;
+  notifyStreamingServers();
+}
+
 export function getStreamingServerUrl(): string {
   try {
     return localStorage.getItem(STREAMING_SERVER_KEY) ?? '';
@@ -97,7 +122,7 @@ export function getOrderedStreamingServers(): string[] {
   const fallbacks = getStreamingServerFallbacks();
   const seen = new Set<string>();
   const ordered: string[] = [];
-  for (const candidate of [primary, ...fallbacks]) {
+  for (const candidate of [primary, runtimeStreamingServer, ...fallbacks]) {
     if (candidate && !seen.has(candidate)) {
       seen.add(candidate);
       ordered.push(candidate);
