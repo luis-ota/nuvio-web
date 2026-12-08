@@ -4,7 +4,7 @@ import {
   fetchStreams,
   fetchSubtitles,
   isWebPlayable,
-  resolveTorrentStreamUrl,
+  resolveTorrentFallbackUrls,
   streamKind,
   type StreamKind,
 } from './addon-client';
@@ -28,6 +28,7 @@ export interface EnrichedStream extends Stream {
   fileSize?: string;
   magnetUrl?: string;
   playableUrl?: string;
+  fallbackUrls?: string[];
 }
 
 function streamHaystack(stream: Stream): string {
@@ -144,12 +145,15 @@ export async function aggregateStreams(
   const pushAll = (streams: Stream[], addonName: string, addonUrl?: string) => {
     for (const s of streams) {
       const cleanTitle = cleanStreamTitle(s);
-      const torrentUrl = s.infoHash
-        ? resolveTorrentStreamUrl(s.infoHash, s.fileIdx)
-        : null;
+      const torrentUrls = s.infoHash
+        ? resolveTorrentFallbackUrls(s.infoHash, s.fileIdx)
+        : [];
       const playableUrl = isWebPlayable(s)
         ? s.url
-        : torrentUrl ?? undefined;
+        : torrentUrls[0];
+      const fallbackUrls = !isWebPlayable(s) && torrentUrls.length > 1
+        ? torrentUrls
+        : undefined;
       const playable = Boolean(playableUrl);
       const magnetUrl = s.infoHash
         ? buildMagnetUrl(
@@ -172,6 +176,7 @@ export async function aggregateStreams(
         fileSize: extractFileSize(s),
         magnetUrl,
         playableUrl,
+        fallbackUrls,
       });
     }
   };

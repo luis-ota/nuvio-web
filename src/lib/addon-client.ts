@@ -18,6 +18,26 @@ import type {
 export const ADDON_TIMEOUT_MS = 8000;
 const PROXY_KEY = 'nuvio-web.v1.proxyTemplate';
 const STREAMING_SERVER_KEY = 'nuvio-web.v1.streamingServerUrl';
+const STREAMING_FALLBACKS_KEY = 'nuvio-web.v1.streamingServerFallbacks';
+
+export const DEFAULT_LOCAL_STREAMING_SERVERS = [
+  'https://local.strem.io:12470',
+  'http://127.0.0.1:11470',
+] as const;
+
+function normalizeHttpUrl(raw: string): string | null {
+  const cleaned = raw.trim().replace(/\/+$/, '');
+  if (!cleaned) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
 
 export function getStreamingServerUrl(): string {
   try {
@@ -28,30 +48,104 @@ export function getStreamingServerUrl(): string {
 }
 
 export function setStreamingServerUrl(url: string): void {
-  const cleaned = url.trim().replace(/\/+$/, '');
+  const normalized = normalizeHttpUrl(url);
   try {
-    if (!cleaned) {
+    if (!normalized) {
       localStorage.removeItem(STREAMING_SERVER_KEY);
       return;
     }
-    const parsed = new URL(cleaned);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return;
-    }
-    localStorage.setItem(STREAMING_SERVER_KEY, parsed.toString().replace(/\/+$/, ''));
+    localStorage.setItem(STREAMING_SERVER_KEY, normalized);
   } catch {
     /* ignore invalid URL or unavailable storage */
   }
+}
+
+export function getStreamingServerFallbacks(): string[] {
+  try {
+    const raw = localStorage.getItem(STREAMING_FALLBACKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => normalizeHttpUrl(item))
+      .filter((item): item is string => Boolean(item))
+      .slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+export function setStreamingServerFallbacks(urls: string[]): void {
+  const clean = urls
+    .map((u) => normalizeHttpUrl(u))
+    .filter((u): u is string => Boolean(u))
+    .slice(0, 3);
+  try {
+    if (clean.length === 0) {
+      localStorage.removeItem(STREAMING_FALLBACKS_KEY);
+      return;
+    }
+    localStorage.setItem(STREAMING_FALLBACKS_KEY, JSON.stringify(clean));
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+export function getOrderedStreamingServers(): string[] {
+  const primary = normalizeHttpUrl(getStreamingServerUrl());
+  const fallbacks = getStreamingServerFallbacks();
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const candidate of [primary, ...fallbacks]) {
+    if (candidate && !seen.has(candidate)) {
+      seen.add(candidate);
+      ordered.push(candidate);
+    }
+  }
+  return ordered;
+}
+
+export async function probeStreamingServer(
+  baseUrl: string,
+  timeoutMs = 2500,
+): Promise<{ ok: boolean; latencyMs: number }> {
+  const normalized = normalizeHttpUrl(baseUrl);
+  if (!normalized) return { ok: false, latencyMs: 0 };
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const started = performance.now();
+  try {
+    const res = await fetch(`${normalized}/settings`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    const latencyMs = Math.round(performance.now() - started);
+    return { ok: res.ok, latencyMs };
+  } catch {
+    return { ok: false, latencyMs: Math.round(performance.now() - started) };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function resolveTorrentFallbackUrls(
+  infoHash: string,
+  fileIdx?: number,
+): string[] {
+  if (!infoHash) return [];
+  const idx = typeof fileIdx === 'number' && Number.isFinite(fileIdx) ? fileIdx : 0;
+  return getOrderedStreamingServers().map(
+    (server) => `${server}/${encodeURIComponent(infoHash)}/${idx}`,
+  );
 }
 
 export function resolveTorrentStreamUrl(
   infoHash: string,
   fileIdx?: number,
 ): string | null {
-  const server = getStreamingServerUrl();
-  if (!server || !infoHash) return null;
-  const idx = typeof fileIdx === 'number' && Number.isFinite(fileIdx) ? fileIdx : 0;
-  return `${server.replace(/\/+$/, '')}/${encodeURIComponent(infoHash)}/${idx}`;
+  const urls = resolveTorrentFallbackUrls(infoHash, fileIdx);
+  return urls[0] ?? null;
 }
 
 export function buildMagnetUrl(
@@ -154,21 +248,27 @@ export function addonBase(manifestUrl: string): string {
   return manifestUrl.replace(/\/manifest\.json(?:\?.*)?$/, '');
 }
 
-function proxied(url: string): string {
-  const template = getProxyTemplate();
-  if (!template) return url;
+function parseProxyTemplates(raw = getProxyTemplate()): string[] {
+  return raw
+    .split(/[\n,]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+}
+
+function applyProxyTemplate(url: string, template: string): string {
   return template.includes('{url}')
     ? template.replace('{url}', encodeURIComponent(url))
     : `${template.replace(/\/$/, '')}/${url}`;
 }
 
-async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function fetchAttempt<T>(targetUrl: string, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), ADDON_TIMEOUT_MS);
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort);
   try {
-    const response = await fetch(proxied(url), {
+    const response = await fetch(targetUrl, {
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     });
@@ -176,21 +276,59 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
       throw new Error(`Addon request failed (${response.status}).`);
     }
     return (await response.json()) as T;
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('This addon took too long to respond. Try again or remove it.');
-    }
-    if (err instanceof TypeError) {
-      // fetch() TypeError usually means CORS blocked the request.
-      throw new Error(
-        'Could not reach this addon from the browser (it may block cross-origin requests). Try adding a CORS proxy in Settings → Advanced.',
-      );
-    }
-    throw err;
   } finally {
     window.clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+function formatReachabilityError(url: string): Error {
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = '';
+  }
+  if (host.includes('torrentio.strem.fun')) {
+    return new Error(
+      'Could not reach torrentio.strem.fun (often blocked by ISP/Google DNS in Brazil). Try enabling 1.1.1.1 DNS, adding a Cloudflare Worker proxy in Settings, or installing MediaFusion / Comet.',
+    );
+  }
+  return new Error(
+    'Could not reach this addon from the browser (DNS block or CORS restriction). Try configuring an HTTPS proxy or alternative addon in Settings.',
+  );
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const templates = parseProxyTemplates();
+  const candidates = [url, ...templates.map((t) => applyProxyTemplate(url, t))];
+  let lastError: unknown;
+
+  for (const targetUrl of candidates) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      return await fetchAttempt<T>(targetUrl, signal);
+    } catch (err) {
+      lastError = err;
+      // Only fall back to proxy templates on network/CORS/timeout errors, not HTTP 4xx/5xx or caller abort.
+      if (signal?.aborted) throw err;
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      const isNetwork = err instanceof TypeError;
+      if (!isTimeout && !isNetwork) {
+        throw err;
+      }
+    }
+  }
+
+  if (lastError instanceof DOMException && lastError.name === 'AbortError') {
+    throw new Error('This addon took too long to respond. Try again or configure a proxy in Settings.');
+  }
+  if (lastError instanceof TypeError) {
+    throw formatReachabilityError(url);
+  }
+  throw lastError instanceof Error ? lastError : new Error('Addon request failed.');
 }
 
 export async function fetchManifest(manifestUrl: string): Promise<Manifest> {

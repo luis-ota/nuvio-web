@@ -108,6 +108,7 @@ export default function PlayerScreen() {
   const [sourcesError, setSourcesError] = useState<string | null>(null);
 
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [fallbackStatus, setFallbackStatus] = useState<string | null>(null);
   const [endedNext, setEndedNext] = useState<PlayRequest | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [seekFlash, setSeekFlash] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
@@ -291,6 +292,17 @@ export default function PlayerScreen() {
 
     const handle = attachPlayer(video, current.url, {
       onError: (message) => {
+        const candidates = current.fallbackUrls ?? [];
+        const currentIdx = candidates.indexOf(current.url);
+        const nextIdx = currentIdx >= 0 ? currentIdx + 1 : 0;
+        const nextUrl = candidates[nextIdx];
+        if (nextUrl && nextUrl !== current.url) {
+          setFallbackStatus(`Trying backup server (${nextIdx + 1}/${candidates.length})...`);
+          setError(null);
+          setCurrent({ ...current, url: nextUrl });
+          return;
+        }
+        setFallbackStatus(null);
         setBuffering(false);
         setError(message);
       },
@@ -329,6 +341,7 @@ export default function PlayerScreen() {
     const onWaiting = () => setBuffering(true);
     const onPlaying = () => {
       setBuffering(false);
+      setFallbackStatus(null);
       setPlaying(true);
     };
 
@@ -744,11 +757,16 @@ export default function PlayerScreen() {
 
         {/* Loading spinner */}
         {buffering && !error && !endedNext && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
             <div
               className="h-10 w-10 animate-spin rounded-full border-2 border-white/25 border-t-[var(--color-accent)]"
               aria-label="Loading stream"
             />
+            {fallbackStatus && (
+              <span className="nuvio-glass rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-white">
+                {fallbackStatus}
+              </span>
+            )}
           </div>
         )}
 

@@ -70,6 +70,7 @@ export interface NextEpisodeRef {
 
 export interface PlayRequest {
   url: string;
+  fallbackUrls?: string[];
   title: string;
   /** Progress key: episode id for series, meta id for movies. */
   videoId: string;

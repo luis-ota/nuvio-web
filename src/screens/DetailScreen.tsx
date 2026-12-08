@@ -223,6 +223,7 @@ export default function DetailScreen({
       });
       playStream({
         url: targetUrl,
+        fallbackUrls: stream.fallbackUrls,
         title: selectedVideo
           ? `${meta.name} — ${selectedVideo.title ?? ''}`.trim()
           : meta.name,
