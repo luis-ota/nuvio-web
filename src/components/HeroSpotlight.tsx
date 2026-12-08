@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react';
+import { Info, Play, Star } from 'lucide-react';
 
 export interface HeroSpotlightItem {
   id: string;
@@ -31,7 +32,7 @@ export function HeroSpotlight({
   onPlay,
   onMoreInfo,
   onItemChange,
-  className = "",
+  className = '',
 }: HeroSpotlightProps) {
   const [index, setIndex] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -40,7 +41,6 @@ export function HeroSpotlight({
   const count = items.length;
   const active = count > 0 ? items[Math.min(index, count - 1)] : undefined;
 
-  // Keep index in bounds if the items array shrinks.
   useEffect(() => {
     if (index > count - 1) {
       setIndex(Math.max(0, count - 1));
@@ -74,14 +74,11 @@ export function HeroSpotlight({
 
   if (!active) return null;
 
-  const meta = [
+  const metaParts = [
     active.year,
-    active.rating !== undefined ? `★ ${active.rating}` : undefined,
     active.duration,
     ...(active.genres ?? []),
-  ]
-    .filter((value) => value !== undefined && value !== "")
-    .join("  ·  ");
+  ].filter((value) => value !== undefined && value !== '');
 
   const pause = () => setPaused(true);
   const resume = () => setPaused(false);
@@ -90,7 +87,7 @@ export function HeroSpotlight({
     <section
       aria-roledescription="carousel"
       aria-label={`Featured: ${active.title}`}
-      className={`relative min-h-[400px] overflow-hidden bg-black text-white sm:min-h-[460px] ${className}`}
+      className={`relative h-[60dvh] min-h-[430px] max-h-[600px] overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)] ${className}`}
       onPointerDown={pause}
       onPointerUp={resume}
       onPointerCancel={resume}
@@ -108,40 +105,60 @@ export function HeroSpotlight({
           key={item.id}
           aria-hidden={i !== index}
           className={`absolute inset-0 transition-opacity duration-700 ${
-            i === index ? "opacity-100" : "pointer-events-none opacity-0"
+            i === index ? 'opacity-100' : 'pointer-events-none opacity-0'
           }`}
         >
           <img
             src={item.backdropUrl}
-            alt={i === index ? (item.backdropAlt ?? item.title) : ""}
-            loading={i === 0 ? "eager" : "lazy"}
+            alt={i === index ? (item.backdropAlt ?? item.title) : ''}
+            loading={i === 0 ? 'eager' : 'lazy'}
             decoding="async"
-            fetchPriority={i === index ? "high" : undefined}
+            fetchPriority={i === index ? 'high' : undefined}
             className="h-full w-full object-cover"
             draggable={false}
           />
         </div>
       ))}
 
-      {/* Gradient scrims for legible text and buttons over any backdrop. */}
+      {/* Top status-bar scrim */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/55 to-transparent"
+      />
+
+      {/* Bottom & side gradient scrims melting cleanly into var(--color-bg) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[var(--color-bg)] via-[var(--color-bg)]/40 to-transparent"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/60 via-transparent to-transparent"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[var(--color-bg)]/70 via-transparent to-transparent"
       />
 
       {/* Content */}
-      <div className="absolute inset-x-0 bottom-0 px-4 pb-[calc(2.75rem+env(safe-area-inset-bottom))] sm:px-6">
+      <div className="absolute inset-x-0 bottom-0 px-4 pb-11 sm:px-6">
         <div aria-live="polite">
-          <h1 className="max-w-xl text-3xl font-bold leading-tight drop-shadow sm:text-4xl">
+          <h1 className="max-w-xl text-3xl font-bold leading-tight tracking-tight drop-shadow sm:text-4xl">
             {active.title}
           </h1>
 
-          {meta && (
-            <p className="mt-2 text-sm font-medium text-zinc-200">{meta}</p>
+          {(active.rating !== undefined && active.rating !== '' || metaParts.length > 0) && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-zinc-200">
+              {active.rating !== undefined && active.rating !== '' && (
+                <span className="inline-flex items-center gap-1">
+                  <Star
+                    className="h-3.5 w-3.5 fill-amber-400 text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <span>{active.rating}</span>
+                </span>
+              )}
+              {active.rating !== undefined &&
+                active.rating !== '' &&
+                metaParts.length > 0 && <span aria-hidden="true">·</span>}
+              {metaParts.length > 0 && <span>{metaParts.join('  ·  ')}</span>}
+            </div>
           )}
 
           {active.overview && (
@@ -155,59 +172,59 @@ export function HeroSpotlight({
           <button
             type="button"
             onClick={() => onPlay?.(active)}
-            className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-white px-6 text-base font-semibold text-black outline-none transition active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black sm:flex-none sm:px-8"
+            className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[var(--color-accent)] px-6 text-base font-semibold text-[var(--color-accent-ink)] outline-none transition hover:opacity-95 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)] sm:flex-none sm:px-8"
           >
-            <span aria-hidden="true" className="text-sm">
-              ▶
-            </span>
+            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
             Play
           </button>
           <button
             type="button"
             onClick={() => onMoreInfo?.(active)}
-            className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-white/15 px-6 text-base font-semibold text-white ring-1 ring-white/25 backdrop-blur-md outline-none transition active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black sm:flex-none sm:px-8"
+            className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-white/12 px-6 text-base font-semibold text-white ring-1 ring-white/20 backdrop-blur-md outline-none transition hover:bg-white/20 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)] sm:flex-none sm:px-8"
           >
-            <span
-              aria-hidden="true"
-              className="flex h-5 w-5 items-center justify-center rounded-full border border-current text-[11px] leading-none"
-            >
-              i
-            </span>
+            <Info className="h-4 w-4" aria-hidden="true" />
             More Info
           </button>
         </div>
       </div>
 
-      {/* Dots — 44px tall hit targets with a small visual dot. */}
-      <div className="absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)*0+0px)] flex justify-center pb-1">
-        {items.map((item, i) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-label={`Show ${item.title}`}
-            aria-current={i === index ? "true" : undefined}
-            onClick={() => {
-              setProgress(0);
-              setIndex(i);
-            }}
-            className="flex h-[44px] w-7 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black rounded-full"
-          >
-            <span
-              className={`block rounded-full transition-all duration-300 ${
-                i === index ? "h-2 w-6 bg-white" : "h-2 w-2 bg-white/40"
-              }`}
-            />
-          </button>
-        ))}
-      </div>
-
-      {/* Auto-rotate progress line along the bottom edge. */}
-      {autoRotateMs > 0 && count > 1 && (
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-white/15">
-          <div
-            className="h-full bg-red-600"
-            style={{ width: `${Math.round(progress * 100)}%` }}
-          />
+      {/* Indicator pills with animated progress fill inside active pill */}
+      {count > 1 && (
+        <div className="absolute inset-x-0 bottom-0 flex justify-center pb-0.5">
+          {items.map((item, i) => {
+            const isActive = i === index;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={`Show ${item.title}`}
+                aria-current={isActive ? 'true' : undefined}
+                onClick={() => {
+                  setProgress(0);
+                  setIndex(i);
+                }}
+                className="flex h-[44px] w-8 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              >
+                <span
+                  className={`relative block h-1.5 overflow-hidden rounded-full transition-all duration-300 ${
+                    isActive ? 'w-7 bg-white/25' : 'w-1.5 bg-white/40 hover:bg-white/60'
+                  }`}
+                >
+                  {isActive && (
+                    <span
+                      className="block h-full rounded-full bg-[var(--color-accent)]"
+                      style={{
+                        width:
+                          autoRotateMs > 0
+                            ? `${Math.max(12, Math.round(progress * 100))}%`
+                            : '100%',
+                      }}
+                    />
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </section>

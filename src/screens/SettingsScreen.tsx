@@ -1,5 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  Database,
+  Download,
+  Globe,
+  Info,
+  LogOut,
+  Palette,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Upload,
+  User,
+} from 'lucide-react';
+import {
   fetchManifest,
   getProxyTemplate,
   normalizeManifestUrl,
@@ -9,6 +28,7 @@ import {
   addAddon,
   removeAddon,
   setAddonEnabled,
+  updateAddonManifest,
   useAddons,
 } from '../lib/addon-store';
 import { isIOS, isStandalone } from '../lib/ios-install';
@@ -28,15 +48,21 @@ import {
   signUp,
   useNuvioSyncState,
 } from '../lib/nuvio-sync';
+import {
+  ACCENT_THEMES,
+  setAccentTheme,
+  setAmoledMode,
+  useThemeSettings,
+} from '../lib/theme-store';
 
 const CINEMETA_PRESET = 'https://v3-cinemeta.strem.io/manifest.json';
 
 function maskUrl(url: string): string {
   try {
     const u = new URL(url);
-    return `${u.origin}/•••/manifest.json`;
+    return `${u.origin}/.../manifest.json`;
   } catch {
-    return '•••/manifest.json';
+    return '.../manifest.json';
   }
 }
 
@@ -49,15 +75,20 @@ function resourceNames(manifest: { resources?: unknown }): string[] {
 
 export default function SettingsScreen() {
   const addons = useAddons();
+  const theme = useThemeSettings();
+  const sync = useNuvioSyncState();
+
   const [manifestInput, setManifestInput] = useState('');
   const [installBusy, setInstallBusy] = useState(false);
+  const [refreshingUrl, setRefreshingUrl] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [proxyInput, setProxyInput] = useState(() => getProxyTemplate());
   const [confirmClear, setConfirmClear] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
-  const sync = useNuvioSyncState();
+
+  const [syncOpen, setSyncOpen] = useState(false);
   const [syncEmail, setSyncEmail] = useState('');
   const [syncPassword, setSyncPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -104,6 +135,23 @@ export default function SettingsScreen() {
     }
   };
 
+  const refreshAddon = async (manifestUrl: string, name: string) => {
+    setError(null);
+    setMessage(null);
+    setRefreshingUrl(manifestUrl);
+    try {
+      const manifest = await fetchManifest(manifestUrl);
+      updateAddonManifest(manifestUrl, manifest);
+      setMessage(`Refreshed ${manifest.name || name}.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : `Could not refresh ${name}. Check your connection.`,
+      );
+    } finally {
+      setRefreshingUrl(null);
+    }
+  };
+
   const onImportFile = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
@@ -133,460 +181,658 @@ export default function SettingsScreen() {
   const standalone = isStandalone();
   const ios = isIOS();
 
+  const cardClass =
+    'rounded-3xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4 sm:p-5';
+  const inputClass =
+    'min-h-[48px] w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-sm text-[var(--color-text)] placeholder:text-[var(--color-dim)] focus:border-[var(--color-accent)] focus:outline-none';
+
   return (
-    <main className="mx-auto w-full max-w-2xl px-4 pb-12 pt-4">
-      <h1 className="text-2xl font-bold">Settings</h1>
-
-      {/* Official Nuvio app connection */}
-      <section className="mt-7" aria-labelledby="nuvio-account-heading">
-        <h2 id="nuvio-account-heading" className="text-lg font-semibold">Official Nuvio app</h2>
-        <p className="mt-1 text-sm leading-snug text-zinc-400">
-          Sign in with the same Nuvio account you use in the official app
-          (phone, TV, or desktop). Your addons, My List, watch progress, and
-          history then sync both ways — start something on your TV, finish it
-          here on your iPhone. Everything works locally without an account;
-          the built-in demo catalog is never synced.
+    <main className="pt-safe pb-nav-safe mx-auto w-full max-w-2xl px-4 md:pb-12">
+      <header className="pb-2 pt-4">
+        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
+        <p className="mt-0.5 text-sm text-[var(--color-dim)]">
+          Appearance, addons, account sync, and local data
         </p>
+      </header>
 
-        {!sync.session ? (
-          <form
-            className="mt-4 space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleAuth('in');
-            }}
-          >
-            <label className="block">
-              <span className="mb-1 block text-sm text-zinc-300">Email</span>
-              <input
-                type="email"
-                autoComplete="email"
-                autoCapitalize="off"
-                spellCheck={false}
-                value={syncEmail}
-                onChange={(e) => setSyncEmail(e.target.value)}
-                required
-                placeholder="you@example.com"
-                className="min-h-[52px] w-full rounded-2xl bg-zinc-900 px-4 text-base text-white ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white"
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-sm text-zinc-300">Password</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={syncPassword}
-                onChange={(e) => setSyncPassword(e.target.value)}
-                required
-                placeholder="Your Nuvio account password"
-                className="min-h-[52px] w-full rounded-2xl bg-zinc-900 px-4 text-base text-white ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white"
-              />
-            </label>
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="submit"
-                disabled={authBusy || !syncEmail.trim() || !syncPassword}
-                className="inline-flex min-h-[52px] items-center rounded-full bg-white px-6 text-sm font-semibold text-black disabled:opacity-40"
-              >
-                {authBusy ? 'Connecting…' : 'Sign in'}
-              </button>
-              <button
-                type="button"
-                disabled={authBusy || !syncEmail.trim() || !syncPassword}
-                onClick={() => void handleAuth('up')}
-                className="inline-flex min-h-[52px] items-center rounded-full bg-zinc-800 px-6 text-sm font-medium ring-1 ring-white/10 disabled:opacity-40"
-              >
-                Create account
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div className="mt-4 rounded-2xl bg-zinc-900 p-4 ring-1 ring-white/10">
-            <p className="text-sm text-emerald-200">✓ Connected{sync.session.email ? ` as ${sync.session.email}` : ''}</p>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <label className="text-sm text-zinc-300" htmlFor="sync-profile">
-                Profile
-              </label>
-              <select
-                id="sync-profile"
-                value={sync.profileId}
-                onChange={(e) => setActiveProfile(Number(e.target.value))}
-                className="min-h-[48px] rounded-full bg-zinc-800 px-4 text-base text-white ring-1 ring-white/10"
-              >
-                {sync.profiles.length > 0 ? (
-                  sync.profiles.map((p) => (
-                    <option key={p.profile_index} value={p.profile_index}>
-                      {p.name || `Profile ${p.profile_index}`}
-                    </option>
-                  ))
-                ) : (
-                  <option value={sync.profileId}>Profile {sync.profileId}</option>
-                )}
-              </select>
-              <span className="text-xs text-zinc-500">
-                {sync.lastSyncAt
-                  ? `Last synced ${new Date(sync.lastSyncAt).toLocaleTimeString()}`
-                  : 'Not synced yet'}
-              </span>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-3">
-              <button
-                type="button"
-                disabled={sync.busy}
-                onClick={() => void pullDeltasNow()}
-                className="inline-flex min-h-[48px] items-center rounded-full bg-white px-5 text-sm font-semibold text-black disabled:opacity-40"
-              >
-                {sync.busy ? 'Syncing…' : 'Sync now'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                className="inline-flex min-h-[48px] items-center rounded-full bg-zinc-800 px-5 text-sm font-medium ring-1 ring-white/10"
-              >
-                Disconnect
-              </button>
-            </div>
-            <p className="mt-3 text-xs leading-snug text-zinc-500">
-              Changes sync automatically while you use the app. If both devices
-              change the same item, the most recent one wins — same rule as the
-              official apps.
-            </p>
+      <div className="mt-5 space-y-5">
+        {/* Appearance */}
+        <section className={cardClass} aria-labelledby="appearance-heading">
+          <div className="flex items-center gap-2.5">
+            <Palette className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="appearance-heading" className="text-base font-semibold">
+              Appearance
+            </h2>
           </div>
-        )}
-
-        {authMsg && (
-          <p role="status" className="mt-4 rounded-xl bg-zinc-800 px-4 py-3 text-sm leading-snug text-zinc-100 ring-1 ring-white/10">
-            {authMsg}
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Customize your Nuvio accent color and OLED black surface mode.
           </p>
-        )}
-        {sync.error && (
-          <p role="alert" className="mt-4 rounded-xl bg-red-500/15 px-4 py-3 text-sm leading-snug text-red-200 ring-1 ring-red-400/30">
-            {sync.error}
-          </p>
-        )}
 
-        <details className="mt-5">
-          <summary className="inline-flex min-h-[44px] cursor-pointer items-center text-sm font-medium text-zinc-300">
-            Custom sync server (advanced)
-          </summary>
-          <p className="mt-2 text-xs leading-snug text-zinc-500">
-            Default: the official Nuvio server ({sync.config.url}). You can point
-            this at a self-hosted Nuvio sync server instead — changing it signs
-            you out.
-          </p>
-          <label className="mt-3 block">
-            <span className="mb-1 block text-sm text-zinc-300">Server URL</span>
-            <input
-              type="url"
-              inputMode="url"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={serverUrl}
-              onChange={(e) => setServerUrl(e.target.value)}
-              className="min-h-[52px] w-full rounded-2xl bg-zinc-900 px-4 text-base text-white ring-1 ring-white/10 focus:outline-none focus:ring-2 focus:ring-white"
-            />
-          </label>
-          <label className="mt-3 block">
-            <span className="mb-1 block text-sm text-zinc-300">Publishable (anon) key</span>
-            <input
-              type="password"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={anonKeyInput}
-              onChange={(e) => setAnonKeyInput(e.target.value)}
-              className="min-h-[52px] w-full rounded-2xl bg-zinc-900 px-4 text-base text-white ring-1 ring-white/10 focus:outline-none focus:ring-2 focus:ring-white"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => {
-              setSyncConfig(serverUrl, anonKeyInput);
-              setServerUrl(serverUrl.trim().replace(/\/$/, ''));
-              if (sync.session) void signOut();
-              setAuthMsg('Server saved. Sign in to connect to it.');
-            }}
-            className="mt-3 inline-flex min-h-[48px] items-center rounded-full bg-zinc-800 px-5 text-sm font-medium ring-1 ring-white/10"
-          >
-            Save server
-          </button>
-        </details>
-      </section>
-
-      {/* Addons */}
-      <section className="mt-7" aria-labelledby="addons-heading">
-        <h2 id="addons-heading" className="text-lg font-semibold">Addons</h2>
-        <p className="mt-1 text-sm leading-snug text-zinc-400">
-          Paste an addon's install link (it ends with{' '}
-          <code className="rounded bg-zinc-800 px-1">manifest.json</code>) — the same
-          links you use in Stremio or the Nuvio apps.
-        </p>
-
-        <form
-          className="mt-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void install(manifestInput);
-          }}
-        >
-          <label className="block">
-            <span className="sr-only">Addon manifest URL</span>
-            <input
-              value={manifestInput}
-              onChange={(e) => setManifestInput(e.target.value)}
-              type="url"
-              inputMode="url"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="https://example.com/manifest.json"
-              className="min-h-[52px] w-full rounded-2xl bg-zinc-900 px-4 text-base text-white ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={installBusy || !manifestInput.trim()}
-            className="mt-3 inline-flex min-h-[52px] w-full items-center justify-center rounded-full bg-white px-6 text-base font-semibold text-black disabled:opacity-40 sm:w-auto"
-          >
-            {installBusy ? 'Installing…' : 'Install addon'}
-          </button>
-        </form>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-xs text-zinc-500">Try a public metadata addon:</span>
-          <button
-            type="button"
-            disabled={installBusy}
-            onClick={() => void install(CINEMETA_PRESET)}
-            className="inline-flex min-h-[40px] items-center rounded-full bg-zinc-900 px-4 text-sm ring-1 ring-white/10 disabled:opacity-40"
-          >
-            Cinemeta (catalogs + details)
-          </button>
-        </div>
-        <p className="mt-2 text-xs leading-snug text-zinc-500">
-          Careful: some addon URLs contain your account keys. Treat them like
-          passwords — anyone with the link can use your account. Nuvio Web masks
-          these URLs here and never sends them anywhere except the addon itself.
-        </p>
-
-        {message && (
-          <p role="status" className="mt-4 rounded-xl bg-emerald-500/15 px-4 py-3 text-sm text-emerald-200 ring-1 ring-emerald-400/30">
-            {message}
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="mt-4 rounded-xl bg-red-500/15 px-4 py-3 text-sm leading-snug text-red-200 ring-1 ring-red-400/30">
-            {error}
-          </p>
-        )}
-
-        <ul className="mt-5 space-y-3">
-          {addons.map((addon) => {
-            const resources = resourceNames(addon.manifest);
-            const removing = confirmRemove === addon.manifestUrl;
-            return (
-              <li key={addon.manifestUrl} className="rounded-2xl bg-zinc-900 p-4 ring-1 ring-white/10">
-                <div className="flex items-start gap-3">
-                  {addon.manifest.logo ? (
-                    <img src={addon.manifest.logo} alt="" className="h-11 w-11 rounded-lg bg-black object-contain" />
-                  ) : (
-                    <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-zinc-800 font-bold" aria-hidden="true">
-                      {addon.manifest.name.slice(0, 1)}
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold">{addon.manifest.name}</p>
-                    <p className="truncate text-xs text-zinc-500">{maskUrl(addon.manifestUrl)}</p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {resources.map((r) => (
-                        <span key={r} className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-200">
-                          {r}
-                        </span>
-                      ))}
-                      <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
-                        {addon.manifest.catalogs?.length ?? 0} catalogs
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 flex items-center gap-3">
+          <div className="mt-4">
+            <p className="text-xs font-medium text-[var(--color-dim)]">Accent color</p>
+            <div className="mt-2.5 grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {ACCENT_THEMES.map((item) => {
+                const active = theme.accent === item.id;
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    role="switch"
-                    aria-checked={addon.enabled}
-                    aria-label={`Enable ${addon.manifest.name}`}
-                    onClick={() => setAddonEnabled(addon.manifestUrl, !addon.enabled)}
-                    className={`relative h-[32px] w-[52px] shrink-0 rounded-full transition-colors ${addon.enabled ? 'bg-white' : 'bg-zinc-700'}`}
-                  >
-                    <span
-                      className={`absolute top-1 h-[24px] w-[24px] rounded-full bg-black transition-all ${addon.enabled ? 'left-[24px]' : 'left-1 bg-white'}`}
-                    />
-                  </button>
-                  <span className="text-sm text-zinc-300">{addon.enabled ? 'Enabled' : 'Disabled'}</span>
-                  <span className="flex-1" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (removing) {
-                        removeAddon(addon.manifestUrl);
-                        setConfirmRemove(null);
-                      } else {
-                        setConfirmRemove(addon.manifestUrl);
-                      }
-                    }}
-                    className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-sm font-medium ring-1 ${
-                      removing ? 'bg-red-500 text-white ring-red-400' : 'bg-zinc-800 text-zinc-200 ring-white/10'
+                    aria-pressed={active}
+                    onClick={() => setAccentTheme(item.id)}
+                    className={`flex flex-col items-center gap-1.5 rounded-2xl border px-2 py-2.5 text-xs font-medium transition ${
+                      active
+                        ? 'border-[var(--color-accent)] bg-[var(--color-surface-2)] text-[var(--color-text)]'
+                        : 'border-[var(--color-line)] bg-transparent text-[var(--color-dim)] hover:text-[var(--color-text)]'
                     }`}
                   >
-                    {removing ? 'Tap again to remove' : 'Remove'}
+                    <span
+                      className="flex h-7 w-7 items-center justify-center rounded-full ring-1 ring-white/20"
+                      style={{ backgroundColor: item.accent, color: item.ink }}
+                    >
+                      {active && <Check className="h-4 w-4" aria-hidden="true" />}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-4 border-t border-[var(--color-line)] pt-4">
+            <div>
+              <p className="text-sm font-medium">AMOLED pure black</p>
+              <p className="text-xs text-[var(--color-dim)]">
+                Use true #000000 background for OLED displays
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={theme.amoled}
+              aria-label="AMOLED pure black"
+              onClick={() => setAmoledMode(!theme.amoled)}
+              className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${
+                theme.amoled ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-surface-2)]'
+              }`}
+            >
+              <span
+                className={`absolute top-1 h-6 w-6 rounded-full transition-all ${
+                  theme.amoled
+                    ? 'left-7 bg-[var(--color-accent-ink)]'
+                    : 'left-1 bg-[var(--color-dim)]'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+
+        {/* Addons */}
+        <section className={cardClass} aria-labelledby="addons-heading">
+          <div className="flex items-center gap-2.5">
+            <Puzzle className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="addons-heading" className="text-base font-semibold">
+              Addons
+            </h2>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Paste a Stremio/Nuvio addon link ending with{' '}
+            <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
+              manifest.json
+            </code>
+            .
+          </p>
+
+          <form
+            className="mt-3.5 flex flex-col gap-2.5 sm:flex-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void install(manifestInput);
+            }}
+          >
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Addon manifest URL</span>
+              <input
+                value={manifestInput}
+                onChange={(e) => setManifestInput(e.target.value)}
+                type="url"
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="https://example.com/manifest.json"
+                className={inputClass}
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={installBusy || !manifestInput.trim()}
+              className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-ink)] disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {installBusy ? 'Installing...' : 'Install'}
+            </button>
+          </form>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-[var(--color-dim)]">Quick preset:</span>
+            <button
+              type="button"
+              disabled={installBusy}
+              onClick={() => void install(CINEMETA_PRESET)}
+              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 text-xs font-medium text-[var(--color-text)] disabled:opacity-40"
+            >
+              Cinemeta (catalogs + details)
+            </button>
+          </div>
+
+          {message && (
+            <p
+              role="status"
+              className="mt-3.5 flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+            >
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{message}</span>
+            </p>
+          )}
+          {error && (
+            <p
+              role="alert"
+              className="mt-3.5 flex items-center gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </p>
+          )}
+
+          <ul className="mt-4 space-y-3">
+            {addons.map((addon) => {
+              const resources = resourceNames(addon.manifest);
+              const removing = confirmRemove === addon.manifestUrl;
+              const refreshing = refreshingUrl === addon.manifestUrl;
+              return (
+                <li
+                  key={addon.manifestUrl}
+                  className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] p-3.5"
+                >
+                  <div className="flex items-start gap-3">
+                    {addon.manifest.logo ? (
+                      <img
+                        src={addon.manifest.logo}
+                        alt=""
+                        className="h-10 w-10 shrink-0 rounded-xl bg-black/50 object-contain"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sm font-bold"
+                        aria-hidden="true"
+                      >
+                        {addon.manifest.name.slice(0, 1)}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold">{addon.manifest.name}</p>
+                      <p className="truncate text-xs text-[var(--color-dim)]">
+                        {maskUrl(addon.manifestUrl)}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {resources.map((r) => (
+                          <span
+                            key={r}
+                            className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[var(--color-text)]"
+                          >
+                            {r}
+                          </span>
+                        ))}
+                        <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-[var(--color-dim)]">
+                          {addon.manifest.catalogs?.length ?? 0} catalogs
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center gap-2.5 border-t border-[var(--color-line)] pt-3">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={addon.enabled}
+                      aria-label={`Enable ${addon.manifest.name}`}
+                      onClick={() => setAddonEnabled(addon.manifestUrl, !addon.enabled)}
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                        addon.enabled ? 'bg-[var(--color-accent)]' : 'bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-1 h-5 w-5 rounded-full transition-all ${
+                          addon.enabled
+                            ? 'left-6 bg-[var(--color-accent-ink)]'
+                            : 'left-1 bg-white'
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs text-[var(--color-dim)]">
+                      {addon.enabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                    <span className="flex-1" />
+                    <button
+                      type="button"
+                      aria-label={`Refresh ${addon.manifest.name}`}
+                      disabled={refreshing}
+                      onClick={() => void refreshAddon(addon.manifestUrl, addon.manifest.name)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-text)] disabled:opacity-40"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (removing) {
+                          removeAddon(addon.manifestUrl);
+                          setConfirmRemove(null);
+                        } else {
+                          setConfirmRemove(addon.manifestUrl);
+                        }
+                      }}
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition ${
+                        removing
+                          ? 'bg-red-500 text-white'
+                          : 'border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-dim)] hover:text-[var(--color-text)]'
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      {removing ? 'Confirm' : 'Remove'}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {addons.length === 0 && (
+            <p className="mt-4 text-xs text-[var(--color-dim)]">
+              No addons yet — Home displays the built-in demo catalog meanwhile.
+            </p>
+          )}
+        </section>
+
+        {/* Nuvio Sync */}
+        <section className={cardClass} aria-labelledby="nuvio-account-heading">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <User className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+              <h2 id="nuvio-account-heading" className="text-base font-semibold">
+                Nuvio Sync
+              </h2>
+            </div>
+            {!sync.session && (
+              <button
+                type="button"
+                onClick={() => setSyncOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)]"
+              >
+                <span>{syncOpen ? 'Hide' : 'Sign in'}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${syncOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Sync addons, My List, watch progress, and history with the official Nuvio apps.
+            Works locally without an account; demo items are never synced.
+          </p>
+
+          {!sync.session ? (
+            syncOpen && (
+              <form
+                className="mt-4 space-y-3 border-t border-[var(--color-line)] pt-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAuth('in');
+                }}
+              >
+                <label className="block">
+                  <span className="mb-1 block text-xs text-[var(--color-dim)]">Email</span>
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    value={syncEmail}
+                    onChange={(e) => setSyncEmail(e.target.value)}
+                    required
+                    placeholder="you@example.com"
+                    className={inputClass}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs text-[var(--color-dim)]">Password</span>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={syncPassword}
+                    onChange={(e) => setSyncPassword(e.target.value)}
+                    required
+                    placeholder="Your Nuvio account password"
+                    className={inputClass}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={authBusy || !syncEmail.trim() || !syncPassword}
+                    className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-ink)] disabled:opacity-40"
+                  >
+                    {authBusy ? 'Connecting...' : 'Sign in'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authBusy || !syncEmail.trim() || !syncPassword}
+                    onClick={() => void handleAuth('up')}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-5 text-sm font-medium text-[var(--color-text)] disabled:opacity-40"
+                  >
+                    Create account
                   </button>
                 </div>
+              </form>
+            )
+          ) : (
+            <div className="mt-4 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-300">
+                  <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    Connected{sync.session.email ? ` as ${sync.session.email}` : ''}
+                  </span>
+                </p>
+                <span className="shrink-0 text-[11px] text-[var(--color-dim)]">
+                  {sync.lastSyncAt
+                    ? `Synced ${new Date(sync.lastSyncAt).toLocaleTimeString()}`
+                    : 'Not synced yet'}
+                </span>
+              </div>
+
+              <div className="mt-3">
+                <p className="mb-1.5 text-xs text-[var(--color-dim)]">Profile</p>
+                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Sync profile">
+                  {(sync.profiles.length > 0
+                    ? sync.profiles
+                    : [{ profile_index: sync.profileId, name: `Profile ${sync.profileId}` }]
+                  ).map((p) => {
+                    const selected = sync.profileId === p.profile_index;
+                    return (
+                      <button
+                        key={p.profile_index}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setActiveProfile(p.profile_index)}
+                        className={`inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-semibold transition ${
+                          selected
+                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-ink)]'
+                            : 'border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-text)]'
+                        }`}
+                      >
+                        {p.name || `Profile ${p.profile_index}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  disabled={sync.busy}
+                  onClick={() => void pullDeltasNow()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-4 text-xs font-semibold text-[var(--color-accent-ink)] disabled:opacity-40"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${sync.busy ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  {sync.busy ? 'Syncing...' : 'Sync now'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4 text-xs font-medium text-[var(--color-text)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          )}
+
+          {authMsg && (
+            <p
+              role="status"
+              className="mt-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5 text-xs text-[var(--color-text)]"
+            >
+              {authMsg}
+            </p>
+          )}
+          {sync.error && (
+            <p
+              role="alert"
+              className="mt-3 flex items-center gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{sync.error}</span>
+            </p>
+          )}
+
+          <details className="mt-3">
+            <summary className="inline-flex min-h-[36px] cursor-pointer items-center text-xs font-medium text-[var(--color-dim)] hover:text-[var(--color-text)]">
+              Custom sync server (advanced)
+            </summary>
+            <div className="mt-2.5 space-y-2.5 border-t border-[var(--color-line)] pt-3">
+              <p className="text-xs text-[var(--color-dim)]">
+                Default: {sync.config.url}. Changing this signs you out.
+              </p>
+              <label className="block">
+                <span className="mb-1 block text-xs text-[var(--color-dim)]">Server URL</span>
+                <input
+                  type="url"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                  className={inputClass}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs text-[var(--color-dim)]">
+                  Publishable (anon) key
+                </span>
+                <input
+                  type="password"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={anonKeyInput}
+                  onChange={(e) => setAnonKeyInput(e.target.value)}
+                  className={inputClass}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncConfig(serverUrl, anonKeyInput);
+                  setServerUrl(serverUrl.trim().replace(/\/$/, ''));
+                  if (sync.session) void signOut();
+                  setAuthMsg('Server saved. Sign in to connect to it.');
+                }}
+                className="inline-flex min-h-[40px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)]"
+              >
+                Save server
+              </button>
+            </div>
+          </details>
+        </section>
+
+        {/* Install on iPhone */}
+        <section className={cardClass} aria-labelledby="install-heading">
+          <div className="flex items-center gap-2.5">
+            <Smartphone className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="install-heading" className="text-base font-semibold">
+              Install on iPhone
+            </h2>
+          </div>
+          {standalone ? (
+            <p className="mt-3 flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Nuvio is installed on your Home Screen and launches full-screen.</span>
+            </p>
+          ) : (
+            <ol className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--color-dim)]">
+              <li className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5">
+                1. Open this page in <strong className="text-[var(--color-text)]">Safari</strong>
+                {ios ? '' : ' (on iPhone)'} and tap <strong className="text-[var(--color-text)]">Share</strong>.
               </li>
-            );
-          })}
-        </ul>
-        {addons.length === 0 && (
-          <p className="mt-4 text-sm text-zinc-400">
-            No addons yet — you'll see the demo catalog on Home meanwhile.
+              <li className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5">
+                2. Tap <strong className="text-[var(--color-text)]">Add to Home Screen</strong>.
+              </li>
+              <li className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5">
+                3. Tap <strong className="text-[var(--color-text)]">Add</strong> for full-screen playback and persistent storage.
+              </li>
+            </ol>
+          )}
+        </section>
+
+        {/* Advanced: CORS proxy */}
+        <section className={cardClass} aria-labelledby="proxy-heading">
+          <div className="flex items-center gap-2.5">
+            <Globe className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="proxy-heading" className="text-base font-semibold">
+              CORS Proxy
+            </h2>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Optional proxy template for addons that block browser CORS requests. Use{' '}
+            <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
+              {'{url}'}
+            </code>{' '}
+            as the placeholder.
           </p>
-        )}
-      </section>
+          <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">CORS proxy template</span>
+              <input
+                value={proxyInput}
+                onChange={(e) => setProxyInput(e.target.value)}
+                type="text"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="Leave empty for direct connections"
+                className={inputClass}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setProxyTemplate(proxyInput.trim());
+                setMessage('Proxy setting saved. Reload Home to retry your addons.');
+              }}
+              className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-2xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-ink)]"
+            >
+              Save
+            </button>
+          </div>
+        </section>
 
-      {/* Install on iPhone */}
-      <section className="mt-10" aria-labelledby="install-heading">
-        <h2 id="install-heading" className="text-lg font-semibold">Install on iPhone — no App Store</h2>
-        {standalone ? (
-          <p className="mt-2 rounded-xl bg-emerald-500/15 px-4 py-3 text-sm text-emerald-200 ring-1 ring-emerald-400/30">
-            ✓ Nuvio is installed on your Home Screen. It launches full-screen like an app.
+        {/* Library data */}
+        <section className={cardClass} aria-labelledby="library-heading">
+          <div className="flex items-center gap-2.5">
+            <Database className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="library-heading" className="text-base font-semibold">
+              Local Library Data
+            </h2>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            My List, history, and watch progress are stored in this browser. Export a backup
+            before switching devices.
           </p>
-        ) : (
-          <ol className="mt-3 space-y-2 text-sm leading-snug text-zinc-300">
-            <li className="rounded-xl bg-zinc-900 px-4 py-3 ring-1 ring-white/10">
-              1. Open this page in <strong>Safari</strong>{ios ? '' : ' (on iPhone)'} and tap the <strong>Share</strong> button.
-            </li>
-            <li className="rounded-xl bg-zinc-900 px-4 py-3 ring-1 ring-white/10">
-              2. Scroll and tap <strong>Add to Home Screen</strong>.
-            </li>
-            <li className="rounded-xl bg-zinc-900 px-4 py-3 ring-1 ring-white/10">
-              3. Tap <strong>Add</strong> — Nuvio now opens full-screen from your Home Screen, and your library is protected from Safari clearing site data.
-            </li>
-          </ol>
-        )}
-      </section>
+          <div className="mt-3.5 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={onExport}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export backup
+            </button>
+            <button
+              type="button"
+              onClick={() => importRef.current?.click()}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)]"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Import backup
+            </button>
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              aria-label="Import library backup file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                void onImportFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (confirmClear) {
+                  clearAll();
+                  setConfirmClear(false);
+                  setMessage('Library erased from this device.');
+                } else {
+                  setConfirmClear(true);
+                }
+              }}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-full px-4 text-xs font-medium transition ${
+                confirmClear
+                  ? 'bg-red-500 text-white'
+                  : 'border border-[var(--color-line)] bg-[var(--color-surface-2)] text-[var(--color-dim)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {confirmClear ? 'Tap again to erase' : 'Erase library'}
+            </button>
+          </div>
+        </section>
 
-      {/* Advanced: CORS proxy */}
-      <section className="mt-10" aria-labelledby="proxy-heading">
-        <h2 id="proxy-heading" className="text-lg font-semibold">Advanced: CORS proxy</h2>
-        <p className="mt-1 text-sm leading-snug text-zinc-400">
-          Some addons block browser requests (CORS). If an install fails with a
-          reachability error, you can route addon requests through a proxy you
-          trust. Leave empty to connect directly. Use{' '}
-          <code className="rounded bg-zinc-800 px-1">{'{url}'}</code> as the placeholder,
-          e.g. <code className="rounded bg-zinc-800 px-1">https://your-proxy.example/?url={'{url}'}</code>
-        </p>
-        <label className="mt-3 block">
-          <span className="sr-only">CORS proxy template</span>
-          <input
-            value={proxyInput}
-            onChange={(e) => setProxyInput(e.target.value)}
-            type="text"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="Leave empty for direct connections"
-            className="min-h-[52px] w-full rounded-2xl bg-zinc-900 px-4 text-base text-white ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white"
-          />
-        </label>
-        <button
-          type="button"
-          onClick={() => {
-            setProxyTemplate(proxyInput.trim());
-            setMessage('Proxy setting saved. Reload Home to retry your addons.');
-          }}
-          className="mt-3 inline-flex min-h-[48px] items-center rounded-full bg-white px-6 text-sm font-semibold text-black"
-        >
-          Save proxy setting
-        </button>
-        <p className="mt-2 text-xs leading-snug text-zinc-500">
-          A proxy can see the URLs it forwards, including addon URLs with keys.
-          Only use one you trust.
-        </p>
-      </section>
-
-      {/* Library data */}
-      <section className="mt-10" aria-labelledby="library-heading">
-        <h2 id="library-heading" className="text-lg font-semibold">Your library on this device</h2>
-        <p className="mt-1 text-sm leading-snug text-zinc-400">
-          My List, history, and watch progress live in this browser. Installing
-          to your Home Screen protects them from Safari's automatic cleanup.
-          Export a backup before switching devices.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-3">
+        {/* About */}
+        <section className={cardClass} aria-labelledby="about-heading">
+          <div className="flex items-center gap-2.5">
+            <Info className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="about-heading" className="text-base font-semibold">
+              About Nuvio Web
+            </h2>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Nuvio Web is an open-source media client. It hosts no content: your addons provide
+            catalogs, details, streams, and subtitles. Direct links play in-browser; raw torrent
+            streams cannot run in a browser.
+          </p>
           <button
             type="button"
-            onClick={onExport}
-            className="inline-flex min-h-[48px] items-center rounded-full bg-zinc-800 px-5 text-sm font-medium ring-1 ring-white/10"
+            onClick={() => navigate('/')}
+            className="mt-3 inline-flex min-h-[40px] items-center gap-1 text-xs font-semibold text-[var(--color-accent)]"
           >
-            Export backup
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            Back to Home
           </button>
-          <button
-            type="button"
-            onClick={() => importRef.current?.click()}
-            className="inline-flex min-h-[48px] items-center rounded-full bg-zinc-800 px-5 text-sm font-medium ring-1 ring-white/10"
-          >
-            Import backup
-          </button>
-          <input
-            ref={importRef}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            aria-label="Import library backup file"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              void onImportFile(file);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              if (confirmClear) {
-                clearAll();
-                setConfirmClear(false);
-                setMessage('Library erased from this device.');
-              } else {
-                setConfirmClear(true);
-              }
-            }}
-            className={`inline-flex min-h-[48px] items-center rounded-full px-5 text-sm font-medium ring-1 ${
-              confirmClear ? 'bg-red-500 text-white ring-red-400' : 'bg-zinc-900 text-zinc-200 ring-white/10'
-            }`}
-          >
-            {confirmClear ? 'Tap again to erase' : 'Erase library'}
-          </button>
-        </div>
-      </section>
-
-      {/* About */}
-      <section className="mt-10 border-t border-white/10 pt-6" aria-labelledby="about-heading">
-        <h2 id="about-heading" className="text-lg font-semibold">About Nuvio Web</h2>
-        <p className="mt-2 text-sm leading-snug text-zinc-400">
-          Nuvio Web is an open-source media client. It hosts no content: your
-          addons provide catalogs, details, streams, and subtitles — the same
-          model as the Nuvio and Stremio apps. Streams that come back as direct
-          links (including debrid-backed ones) play right here; raw torrent
-          streams can't run in a browser and will say so.
-        </p>
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="mt-4 inline-flex min-h-[44px] items-center text-sm font-medium text-white"
-        >
-          ← Back to Home
-        </button>
-      </section>
+        </section>
+      </div>
     </main>
   );
 }

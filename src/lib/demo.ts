@@ -1,7 +1,7 @@
 import demoData from '../data/demo-catalog.json';
-import type { CatalogMetaPreview, Meta } from './types';
+import type { CatalogMetaPreview, Meta, Stream } from './types';
 
-/* Adapter for the built-in DEMO catalog (specs/15).
+/* Adapter for the built-in DEMO catalog.
    Lets the app work out-of-the-box with zero addons installed.
    All demo content is labeled DEMO; streams are public sample videos. */
 
@@ -9,6 +9,11 @@ interface DemoCatalogEntry {
   type: string;
   id: string;
   name: string;
+  extra?: Array<{
+    name: string;
+    isRequired?: boolean;
+    options?: string[];
+  }>;
   metas: string[];
 }
 
@@ -37,17 +42,41 @@ export function demoMetaToPreview(meta: Meta): CatalogMetaPreview {
   };
 }
 
-export function getDemoMetas(catalogId: string): CatalogMetaPreview[] {
+export function getDemoMetas(catalogId: string, genre?: string): CatalogMetaPreview[] {
   const catalog = file.catalogs.find((c) => c.id === catalogId);
   if (!catalog) return [];
+  const normalizedGenre = genre?.trim().toLowerCase();
   return catalog.metas
     .map((id) => metaById.get(id))
     .filter((m): m is Meta => Boolean(m))
+    .filter(
+      (m) =>
+        !normalizedGenre ||
+        normalizedGenre === 'all' ||
+        (m.genres ?? []).some((g) => g.toLowerCase() === normalizedGenre),
+    )
     .map(demoMetaToPreview);
 }
 
 export function getDemoMeta(id: string): Meta | undefined {
   return metaById.get(id);
+}
+
+export function getDemoStreamsForId(id: string): Stream[] {
+  const direct = metaById.get(id);
+  if (direct?.streams && direct.streams.length > 0) {
+    return direct.streams;
+  }
+  for (const meta of file.metas) {
+    const ep = meta.videos?.find((v) => v.id === id);
+    if (ep?.streams && ep.streams.length > 0) {
+      return ep.streams;
+    }
+  }
+  if (direct?.videos && direct.videos.length > 0) {
+    return direct.videos[0].streams ?? [];
+  }
+  return [];
 }
 
 export function isDemoId(id: string): boolean {

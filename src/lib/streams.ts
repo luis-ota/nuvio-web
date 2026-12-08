@@ -19,16 +19,32 @@ export interface EnrichedStream extends Stream {
   kind: StreamKind;
   playable: boolean;
   badges: string[];
+  seeders?: number;
 }
 
-export function streamBadges(stream: Stream): string[] {
-  const haystack = [
+function streamHaystack(stream: Stream): string {
+  return [
     stream.name ?? '',
     stream.title ?? '',
+    stream.description ?? '',
     stream.behaviorHints?.filename ?? '',
   ]
     .join(' ')
     .toLowerCase();
+}
+
+function extractSeeders(stream: Stream): number | undefined {
+  if (typeof stream.seeders === 'number' && Number.isFinite(stream.seeders)) {
+    return stream.seeders;
+  }
+  const match = streamHaystack(stream).match(/seeders?\s*[:=]?\s*(\d+)/);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export function streamBadges(stream: Stream): string[] {
+  const haystack = streamHaystack(stream);
   const badges: string[] = [];
   const push = (b: string) => {
     if (!badges.includes(b) && badges.length < 4) badges.push(b);
@@ -44,13 +60,11 @@ export function streamBadges(stream: Stream): string[] {
   else if (/\bhdr\b/.test(haystack)) push('HDR');
   if (/remux/.test(haystack)) push('REMUX');
   if (/cached/.test(haystack)) push('Cached');
-  const seeders = haystack.match(/seeders?\s*[:=]?\s*(\d+)/);
-  if (seeders) push(`👤 ${seeders[1]}`);
   return badges;
 }
 
 function qualityScore(stream: Stream): number {
-  const haystack = `${stream.name ?? ''} ${stream.title ?? ''} ${stream.behaviorHints?.filename ?? ''}`.toLowerCase();
+  const haystack = streamHaystack(stream);
   let score = 0;
   if (/2160p|\b4k\b/.test(haystack)) score += 400;
   else if (/1080p/.test(haystack)) score += 300;
@@ -85,6 +99,7 @@ export async function aggregateStreams(
         kind: streamKind(s),
         playable: isWebPlayable(s),
         badges: streamBadges(s),
+        seeders: extractSeeders(s),
       });
     }
   };

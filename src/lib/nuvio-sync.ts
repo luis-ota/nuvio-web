@@ -340,6 +340,17 @@ export async function signOut(): Promise<void> {
   } catch {
     /* local sign-out proceeds regardless */
   }
+  if (pushTimer) {
+    window.clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+  if (addonTimer) {
+    window.clearTimeout(addonTimer);
+    addonTimer = null;
+  }
+  stopSyncListeners?.();
+  stopSyncListeners = null;
+  engineStarted = false;
   writeJson(SESSION_KEY, null);
   writeJson(CURSORS_KEY, null);
   baseline = null;
@@ -959,6 +970,7 @@ export async function pullDeltasNow(): Promise<void> {
 let engineStarted = false;
 let pushTimer: number | null = null;
 let addonTimer: number | null = null;
+let stopSyncListeners: (() => void) | null = null;
 
 function schedulePush(): void {
   if (pushTimer) window.clearTimeout(pushTimer);
@@ -987,10 +999,10 @@ export function startSyncEngine(): void {
   if (engineStarted || !syncState.session) return;
   engineStarted = true;
   baseline = cloneState(getState());
-  subscribeLibrary(() => {
+  const unsubLib = subscribeLibrary(() => {
     if (!applyingRemote && syncState.session) schedulePush();
   });
-  subscribeAddons(() => {
+  const unsubAddons = subscribeAddons(() => {
     if (!applyingRemote && syncState.session) scheduleAddonPush();
   });
   const onFocus = () => {
@@ -998,6 +1010,12 @@ export function startSyncEngine(): void {
   };
   window.addEventListener('focus', onFocus);
   document.addEventListener('visibilitychange', onFocus);
+  stopSyncListeners = () => {
+    unsubLib();
+    unsubAddons();
+    window.removeEventListener('focus', onFocus);
+    document.removeEventListener('visibilitychange', onFocus);
+  };
 }
 
 /** Call once on app start: resume sync when a saved session exists. */

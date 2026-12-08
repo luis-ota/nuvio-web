@@ -1,4 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ExternalLink,
+  Play,
+  Plus,
+  RefreshCw,
+  Star,
+  User,
+  Users,
+} from 'lucide-react';
 import { fetchMeta } from '../lib/addon-client';
 import { enabledAddons } from '../lib/addon-store';
 import { getDemoMeta, isDemoId } from '../lib/demo';
@@ -23,6 +36,17 @@ function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const h = Math.floor(m / 60);
   return h > 0 ? `${h}h ${m % 60}m left` : `${m}m left`;
+}
+
+function pickInitialEpisode(videos: VideoEpisode[]): VideoEpisode {
+  let latest: { video: VideoEpisode; updatedAt: number } | null = null;
+  for (const video of videos) {
+    const progress = getProgress(video.id);
+    if (progress && progress.position > 0 && (!latest || progress.updatedAt > latest.updatedAt)) {
+      latest = { video, updatedAt: progress.updatedAt };
+    }
+  }
+  return latest ? latest.video : videos[0];
 }
 
 async function loadMeta(type: string, id: string): Promise<Meta> {
@@ -65,20 +89,30 @@ export default function DetailScreen({
   const [streams, setStreams] = useState<AggregateResult | null>(null);
   const [streamsLoading, setStreamsLoading] = useState(false);
 
+  const handleBack = useCallback(() => {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      navigate('/');
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setMeta(null);
+    setSelectedVideoId(null);
+    setSelectedSeason(null);
     loadMeta(type, id)
       .then((loaded) => {
         if (cancelled) return;
         setMeta(loaded);
         setLoading(false);
         if (loaded.videos && loaded.videos.length > 0) {
-          const first = loaded.videos[0];
-          setSelectedVideoId(first.id);
-          setSelectedSeason(first.season ?? 1);
+          const initial = pickInitialEpisode(loaded.videos);
+          setSelectedVideoId(initial.id);
+          setSelectedSeason(initial.season ?? 1);
         }
       })
       .catch((err: unknown) => {
@@ -210,22 +244,22 @@ export default function DetailScreen({
       : undefined;
   const resumeFraction =
     resumeProgress && resumeProgress.duration > 0
-      ? resumeProgress.position / resumeProgress.duration
+      ? Math.min(1, resumeProgress.position / resumeProgress.duration)
       : 0;
 
   if (loading) {
     return (
-      <main className="pb-10" aria-label="Loading title">
-        <div className="h-[42dvh] min-h-[280px] animate-pulse bg-zinc-800" />
-        <div className="px-4 pt-5">
-          <div className="h-7 w-2/3 animate-pulse rounded bg-zinc-800" />
-          <div className="mt-3 h-4 w-1/2 animate-pulse rounded bg-zinc-800" />
+      <main className="min-h-dvh bg-[var(--color-bg)] pb-safe" aria-label="Loading title">
+        <div className="h-[44dvh] min-h-[290px] max-h-[460px] animate-pulse bg-[var(--color-surface)]" />
+        <div className="px-4 pb-10 pt-5">
+          <div className="h-7 w-2/3 animate-pulse rounded-lg bg-[var(--color-surface)]" />
+          <div className="mt-3 h-4 w-1/2 animate-pulse rounded-lg bg-[var(--color-surface)]" />
           <div className="mt-5 flex gap-3">
-            <div className="h-[48px] w-32 animate-pulse rounded-full bg-zinc-800" />
-            <div className="h-[48px] w-32 animate-pulse rounded-full bg-zinc-800" />
+            <div className="h-[50px] w-36 animate-pulse rounded-2xl bg-[var(--color-surface)]" />
+            <div className="h-[50px] w-32 animate-pulse rounded-2xl bg-[var(--color-surface)]" />
           </div>
-          <div className="mt-6 h-4 w-full animate-pulse rounded bg-zinc-800" />
-          <div className="mt-2 h-4 w-5/6 animate-pulse rounded bg-zinc-800" />
+          <div className="mt-6 h-4 w-full animate-pulse rounded-lg bg-[var(--color-surface)]" />
+          <div className="mt-2 h-4 w-5/6 animate-pulse rounded-lg bg-[var(--color-surface)]" />
         </div>
       </main>
     );
@@ -233,24 +267,28 @@ export default function DetailScreen({
 
   if (error || !meta) {
     return (
-      <main className="px-4 pb-10 pt-6">
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="inline-flex min-h-[44px] items-center text-sm font-medium text-zinc-200"
-        >
-          ← Back
-        </button>
-        <div className="mt-6 rounded-2xl border border-white/10 bg-zinc-900 p-4">
-          <p className="font-semibold">Couldn't load this title</p>
-          <p className="mt-2 text-sm leading-snug text-zinc-400">{error}</p>
+      <main className="min-h-dvh bg-[var(--color-bg)] px-4 pb-safe pt-safe">
+        <div className="pt-3">
           <button
             type="button"
-            onClick={() => setReloadKey((k) => k + 1)}
-            className="mt-4 inline-flex min-h-[44px] items-center rounded-full bg-white px-5 text-sm font-semibold text-black"
+            onClick={handleBack}
+            className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-text)]"
           >
-            Try again
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Back
           </button>
+          <div className="mt-6 rounded-3xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
+            <p className="font-semibold text-[var(--color-text)]">Could not load this title</p>
+            <p className="mt-2 text-sm leading-snug text-[var(--color-dim)]">{error}</p>
+            <button
+              type="button"
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-ink)]"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              Try again
+            </button>
+          </div>
         </div>
       </main>
     );
@@ -258,12 +296,13 @@ export default function DetailScreen({
 
   const inList = isInMyList(meta.id);
   const firstPlayable = streams?.streams.find((s) => s.playable && s.url);
+  const ratingValue = meta.imdbRating ?? meta.rating;
 
   return (
-    <main className="pb-12">
-      {/* Hero */}
+    <main className="min-h-dvh bg-[var(--color-bg)] pb-safe">
+      {/* Edge-to-edge Hero */}
       <div className="relative">
-        <div className="h-[42dvh] min-h-[280px] w-full overflow-hidden bg-zinc-900">
+        <div className="h-[44dvh] min-h-[290px] max-h-[460px] w-full overflow-hidden bg-[var(--color-surface)]">
           {(meta.background || meta.poster) && (
             <img
               src={meta.background ?? meta.poster}
@@ -273,58 +312,81 @@ export default function DetailScreen({
               fetchPriority="high"
             />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0b0b0f] via-black/25 to-black/40" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--color-bg)] via-[var(--color-bg)]/35 to-black/45" />
         </div>
-        <button
-          type="button"
-          onClick={() => window.history.back()}
-          aria-label="Go back"
-          className="pt-safe absolute left-3 top-3 inline-flex h-[44px] w-[44px] items-center justify-center rounded-full bg-black/55 text-xl text-white backdrop-blur"
-        >
-          ‹
-        </button>
-        {isDemoId(meta.id) && (
-          <span className="absolute right-3 top-3 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-black">
-            DEMO
-          </span>
-        )}
+
+        {/* Floating top bar */}
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top,0px)+12px)] z-10 flex items-center justify-between px-3">
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label="Go back"
+            className="nuvio-glass pointer-events-auto inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-white/15 text-[var(--color-text)] shadow-lg transition active:scale-95"
+          >
+            <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+          </button>
+          {isDemoId(meta.id) && (
+            <span className="nuvio-glass pointer-events-auto rounded-full border border-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              DEMO
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="px-4">
-        <h1 className="mt-4 text-[28px] font-bold leading-tight">{meta.name}</h1>
-        <p className="mt-2 text-sm text-zinc-300">
-          {[meta.releaseInfo ?? meta.year, meta.runtime, meta.imdbRating ?? meta.rating ? `★ ${meta.imdbRating ?? meta.rating}` : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
+      <div className="px-4 pb-10">
+        <h1 className="mt-2 text-[28px] font-bold leading-tight tracking-tight text-[var(--color-text)]">
+          {meta.name}
+        </h1>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--color-dim)]">
+          {meta.releaseInfo ?? meta.year ? <span>{meta.releaseInfo ?? meta.year}</span> : null}
+          {meta.runtime ? (
+            <>
+              {(meta.releaseInfo ?? meta.year) && <span aria-hidden="true">·</span>}
+              <span>{meta.runtime}</span>
+            </>
+          ) : null}
+          {ratingValue ? (
+            <>
+              {(meta.releaseInfo ?? meta.year ?? meta.runtime) && <span aria-hidden="true">·</span>}
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--color-text)]">
+                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                {ratingValue}
+              </span>
+            </>
+          ) : null}
+        </div>
         {meta.genres && meta.genres.length > 0 && (
-          <p className="mt-1 text-sm text-zinc-400">{meta.genres.join(' · ')}</p>
+          <p className="mt-1.5 text-sm text-[var(--color-dim)]">{meta.genres.join(' · ')}</p>
         )}
 
         {meta.description && (
           <div className="mt-4">
-            <p className={`text-[15px] leading-relaxed text-zinc-200 ${overviewOpen ? '' : 'line-clamp-3'}`}>
+            <p
+              className={`text-[15px] leading-relaxed text-[var(--color-text)]/90 ${
+                overviewOpen ? '' : 'line-clamp-3'
+              }`}
+            >
               {meta.description}
             </p>
             <button
               type="button"
               onClick={() => setOverviewOpen((o) => !o)}
-              className="mt-1 inline-flex min-h-[36px] items-center text-sm font-medium text-white"
+              className="mt-1 inline-flex min-h-[36px] items-center text-sm font-medium text-[var(--color-accent)]"
             >
               {overviewOpen ? 'Show less' : 'Read more'}
             </button>
           </div>
         )}
 
-        {/* Actions */}
+        {/* Primary Actions */}
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={playFirst}
             disabled={!firstPlayable}
-            className="inline-flex min-h-[52px] items-center gap-2 rounded-full bg-white px-7 text-base font-semibold text-black disabled:opacity-40"
+            className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--color-accent)] px-6 text-base font-semibold text-[var(--color-accent-ink)] transition active:scale-[0.98] disabled:opacity-40"
           >
-            <span aria-hidden="true">▶</span>
+            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
             {resumeProgress && resumeProgress.position > 0
               ? `Resume · ${formatTime(resumeProgress.duration - resumeProgress.position)}`
               : 'Play'}
@@ -334,9 +396,14 @@ export default function DetailScreen({
               type="button"
               aria-pressed={inList}
               onClick={() => toggleList(libraryItem)}
-              className="inline-flex min-h-[52px] items-center rounded-full bg-zinc-800 px-5 text-sm font-medium ring-1 ring-white/10"
+              className="nuvio-glass inline-flex min-h-[50px] items-center gap-2 rounded-2xl border border-[var(--color-line)] px-5 text-sm font-medium text-[var(--color-text)] transition active:scale-[0.98]"
             >
-              {inList ? '✓ My List' : '+ My List'}
+              {inList ? (
+                <Check className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
+              ) : (
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              )}
+              My List
             </button>
           )}
           {resumeProgress && resumeProgress.position > 0 && (
@@ -346,29 +413,41 @@ export default function DetailScreen({
                 removeProgress(selectedVideo?.id ?? meta.id);
                 recordHistory(libraryItem ?? { id: meta.id, title: meta.name });
               }}
-              className="inline-flex min-h-[52px] items-center rounded-full bg-zinc-800 px-5 text-sm font-medium ring-1 ring-white/10"
+              className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 text-sm font-medium text-[var(--color-text)] transition active:scale-[0.98]"
             >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               Mark watched
             </button>
           )}
         </div>
         {resumeFraction > 0 && (
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800" aria-hidden="true">
-            <div className="h-full bg-white" style={{ width: `${Math.round(resumeFraction * 100)}%` }} />
+          <div
+            className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-2)]"
+            aria-hidden="true"
+          >
+            <div
+              className="h-full rounded-full bg-[var(--color-accent)]"
+              style={{ width: `${Math.round(resumeFraction * 100)}%` }}
+            />
           </div>
         )}
 
         {/* Cast */}
         {meta.cast && meta.cast.length > 0 && (
           <section className="mt-7">
-            <h2 className="text-lg font-semibold">Cast</h2>
-            <div className="no-scrollbar -mx-4 mt-3 flex gap-4 overflow-x-auto px-4">
+            <h2 className="text-lg font-semibold text-[var(--color-text)]">Cast</h2>
+            <div className="no-scrollbar -mx-4 mt-3 flex gap-3 overflow-x-auto px-4">
               {meta.cast.map((person) => (
-                <div key={person} className="w-16 shrink-0 text-center">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-800 text-lg font-semibold" aria-hidden="true">
-                    {person.slice(0, 1)}
+                <div key={person} className="w-[72px] shrink-0 text-center">
+                  <div
+                    className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)]"
+                    aria-hidden="true"
+                  >
+                    <User className="h-6 w-6 text-[var(--color-dim)]" />
                   </div>
-                  <p className="mt-2 line-clamp-2 text-xs leading-tight text-zinc-300">{person}</p>
+                  <p className="mt-2 line-clamp-2 text-xs leading-tight text-[var(--color-dim)]">
+                    {person}
+                  </p>
                 </div>
               ))}
             </div>
@@ -378,34 +457,41 @@ export default function DetailScreen({
         {/* Episodes */}
         {meta.videos && meta.videos.length > 0 && (
           <section className="mt-8">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Episodes</h2>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-lg font-semibold text-[var(--color-text)]">Episodes</h2>
               {seasons.length > 1 && (
-                <div className="flex gap-2" role="tablist" aria-label="Season">
-                  {seasons.map((season) => (
-                    <button
-                      key={season}
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedSeason === season}
-                      onClick={() => {
-                        setSelectedSeason(season);
-                        const first = meta.videos?.find((v) => (v.season ?? 1) === season);
-                        if (first) setSelectedVideoId(first.id);
-                      }}
-                      className={`inline-flex min-h-[40px] items-center rounded-full px-4 text-sm font-medium ring-1 ${
-                        selectedSeason === season
-                          ? 'bg-white text-black ring-white'
-                          : 'bg-zinc-900 text-zinc-200 ring-white/10'
-                      }`}
-                    >
-                      S{season}
-                    </button>
-                  ))}
+                <div
+                  className="no-scrollbar flex gap-2 overflow-x-auto py-0.5"
+                  role="tablist"
+                  aria-label="Season"
+                >
+                  {seasons.map((season) => {
+                    const isSelected = selectedSeason === season;
+                    return (
+                      <button
+                        key={season}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedSeason(season);
+                          const first = meta.videos?.find((v) => (v.season ?? 1) === season);
+                          if (first) setSelectedVideoId(first.id);
+                        }}
+                        className={`inline-flex min-h-[38px] shrink-0 items-center rounded-full border px-4 text-sm font-medium transition ${
+                          isSelected
+                            ? 'border-transparent bg-[var(--color-accent)] text-[var(--color-accent-ink)]'
+                            : 'border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-dim)]'
+                        }`}
+                      >
+                        S{season}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
-            <ul className="mt-3 divide-y divide-white/5">
+            <ul className="mt-3 divide-y divide-[var(--color-line)]">
               {visibleEpisodes.map((episode) => {
                 const progress = getProgress(episode.id);
                 const active = episode.id === selectedVideoId;
@@ -415,91 +501,129 @@ export default function DetailScreen({
                       type="button"
                       onClick={() => setSelectedVideoId(episode.id)}
                       aria-pressed={active}
-                      className="flex w-full items-start gap-3 py-3 text-left"
+                      className={`flex w-full items-start gap-3 rounded-xl px-2 py-3 text-left transition ${
+                        active ? 'bg-[var(--color-surface)]' : ''
+                      }`}
                     >
-                      <span className="relative mt-0.5 h-[63px] w-[112px] shrink-0 overflow-hidden rounded-lg bg-zinc-800">
+                      <span className="relative mt-0.5 h-[63px] w-[112px] shrink-0 overflow-hidden rounded-lg bg-[var(--color-surface-2)]">
                         {episode.thumbnail && (
-                          <img src={episode.thumbnail} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          <img
+                            src={episode.thumbnail}
+                            alt=""
+                            loading="lazy"
+                            className="h-full w-full object-cover"
+                          />
                         )}
                         {progress && progress.duration > 0 && (
                           <span className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
                             <span
-                              className="block h-full bg-white"
-                              style={{ width: `${Math.min(100, (progress.position / progress.duration) * 100)}%` }}
+                              className="block h-full bg-[var(--color-accent)]"
+                              style={{
+                                width: `${Math.min(100, (progress.position / progress.duration) * 100)}%`,
+                              }}
                             />
                           </span>
                         )}
                       </span>
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium">
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-medium text-[var(--color-text)]">
                           {episode.episode}. {episode.title ?? `Episode ${episode.episode ?? ''}`}
                         </span>
                         {episode.overview && (
-                          <span className="mt-1 line-clamp-2 block text-sm leading-snug text-zinc-400">
+                          <span className="mt-1 line-clamp-2 block text-xs leading-snug text-[var(--color-dim)]">
                             {episode.overview}
                           </span>
                         )}
                       </span>
-                      {active && <span className="ml-auto shrink-0 text-white" aria-label="Selected">●</span>}
+                      {active && (
+                        <CheckCircle2
+                          className="ml-auto mt-1 h-5 w-5 shrink-0 text-[var(--color-accent)]"
+                          aria-label="Selected"
+                        />
+                      )}
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <p className="text-xs text-zinc-500">Pick an episode, then choose a stream below.</p>
+            <p className="mt-2 text-xs text-[var(--color-dim)]">
+              Pick an episode, then choose a stream below.
+            </p>
           </section>
         )}
 
         {/* Streams */}
         <section className="mt-8" aria-labelledby="streams-heading">
-          <h2 id="streams-heading" className="text-lg font-semibold">
+          <h2 id="streams-heading" className="text-lg font-semibold text-[var(--color-text)]">
             Streams
             {streams ? ` · ${streams.streams.length}` : ''}
           </h2>
 
           {streamsLoading && (
-            <div className="mt-3 space-y-2" aria-label="Loading streams">
+            <div className="mt-3 space-y-2.5" aria-label="Loading streams">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="h-[64px] animate-pulse rounded-xl bg-zinc-800" />
+                <div
+                  key={i}
+                  className="h-[68px] animate-pulse rounded-2xl bg-[var(--color-surface)]"
+                />
               ))}
             </div>
           )}
 
           {!streamsLoading && streams && streams.streams.length === 0 && (
-            <p className="mt-3 text-sm leading-snug text-zinc-400">
+            <p className="mt-3 text-sm leading-snug text-[var(--color-dim)]">
               No streams found for this title from your installed addons.
               {streams.errors.length > 0 && (
-                <span className="mt-1 block text-zinc-500">{streams.errors[0]}</span>
+                <span className="mt-1 block text-[var(--color-dim)]/80">{streams.errors[0]}</span>
               )}
             </p>
           )}
 
-          <ul className="mt-3 space-y-2">
+          <ul className="mt-3 space-y-2.5">
             {streams?.streams.map((stream, index) => {
-              const label = stream.title ?? stream.behaviorHints?.filename ?? stream.name ?? 'Stream';
+              const primaryLabel =
+                stream.title ?? stream.behaviorHints?.filename ?? stream.name ?? 'Stream';
+              const fallbackSecondary =
+                stream.title !== undefined
+                  ? (stream.behaviorHints?.filename ?? stream.name)
+                  : undefined;
+              const secondaryLabel = stream.description ?? fallbackSecondary;
               const row = (
                 <>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-dim)]">
                         {stream.addonName}
                       </span>
                       {stream.badges.map((badge) => (
                         <span
                           key={badge}
-                          className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100"
+                          className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-text)]"
                         >
                           {badge}
                         </span>
                       ))}
+                      {stream.seeders !== undefined && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
+                          <Users className="h-3 w-3" aria-hidden="true" />
+                          {stream.seeders}
+                        </span>
+                      )}
                     </span>
-                    <span className="mt-0.5 line-clamp-2 block text-sm text-zinc-100">{label}</span>
-                    <span className="block truncate text-xs text-zinc-500">
-                      {stream.behaviorHints?.filename ?? stream.name ?? ''}
+                    <span className="mt-1 line-clamp-2 block text-sm font-medium text-[var(--color-text)]">
+                      {primaryLabel}
                     </span>
+                    {secondaryLabel && secondaryLabel !== primaryLabel && (
+                      <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--color-dim)]">
+                        {secondaryLabel}
+                      </span>
+                    )}
                   </span>
                   {stream.kind === 'web' && stream.playable && (
-                    <span aria-hidden="true" className="text-lg">▶</span>
+                    <Play
+                      className="h-4 w-4 shrink-0 fill-current text-[var(--color-accent)]"
+                      aria-hidden="true"
+                    />
                   )}
                 </>
               );
@@ -509,7 +633,7 @@ export default function DetailScreen({
                     <button
                       type="button"
                       onClick={() => playEnriched(stream)}
-                      className="flex min-h-[56px] w-full items-center gap-3 rounded-xl bg-zinc-900 px-4 py-3 text-left ring-1 ring-white/10 active:bg-zinc-800"
+                      className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-left transition active:scale-[0.99] active:bg-[var(--color-surface-2)]"
                     >
                       {row}
                     </button>
@@ -518,15 +642,18 @@ export default function DetailScreen({
                       href={stream.externalUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex min-h-[56px] w-full items-center gap-3 rounded-xl bg-zinc-900 px-4 py-3 ring-1 ring-white/10"
+                      className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 transition active:bg-[var(--color-surface-2)]"
                     >
                       {row}
-                      <span className="text-xs text-zinc-400">Open ↗</span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--color-dim)]">
+                        Open
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
                     </a>
                   ) : (
-                    <div className="rounded-xl bg-zinc-900/60 px-4 py-3 ring-1 ring-white/5">
+                    <div className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)]/60 px-4 py-3">
                       <div className="flex items-center gap-3">{row}</div>
-                      <p className="mt-1 text-xs leading-snug text-zinc-500">
+                      <p className="mt-1.5 text-xs leading-snug text-[var(--color-dim)]">
                         {stream.kind === 'torrent'
                           ? "Torrent stream — browsers can't play torrents directly. Use an addon that returns direct (debrid) links, or play this in a desktop/TV app."
                           : "This stream can't play in a browser."}
@@ -538,7 +665,7 @@ export default function DetailScreen({
             })}
           </ul>
           {streams && streams.streams.some((s) => s.kind === 'torrent') && (
-            <p className="mt-3 text-xs leading-snug text-zinc-500">
+            <p className="mt-3 text-xs leading-snug text-[var(--color-dim)]">
               Tip: addons with debrid integration return direct links above —
               those play instantly here.
             </p>

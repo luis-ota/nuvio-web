@@ -1,42 +1,38 @@
 {
   "demo": true,
   "isDemoContent": true,
-  "name": "Nuvio DEMO Catalog (zero-addon)",
-  "description": "[DEMO] Mock catalog for out-of-the-box demo/testing with ZERO addons installed. Every title, poster and description here is placeholder/demo content. Playback streams point ONLY to legally safe, publicly fetchable sample videos (open movies from commondatastorage.googleapis.com/gtv-videos-bucket and Apple HLS samples from devstreaming-cdn.apple.com). Do NOT use this file in production as a real catalog.",
-  "warning": "DEMO ONLY — fake/demo ids (demo:*), picsum.photos seed images, and public sample streams. No real movies, series, or licensed content is included.",
-  "catalogsMeta": {
-    "note": "Shape mirrors Stremio catalog metas so the PWA can render boards without any addon. Swap these mock catalogs for addon catalogs when addons are installed."
-  },
+  "name": "Nuvio Sample Catalog",
+  "description": "Built-in sample catalog for out-of-the-box playback with zero addons installed. Streams point to public CORS-enabled HLS and MP4 test videos.",
   "catalogs": [
     {
       "type": "movie",
       "id": "demo-movies",
-      "name": "DEMO Movies",
+      "name": "Featured Movies",
       "extra": [
-        { "name": "genre", "isRequired": false, "options": ["Animation", "Sci-Fi", "Drama", "Comedy"] }
+        { "name": "genre", "isRequired": false, "options": ["Animation", "Sci-Fi", "Drama", "Comedy", "Adventure", "Mystery"] }
       ],
       "metas": ["demo:movie-big-buck-bunny", "demo:movie-sintel", "demo:movie-tears-of-steel", "demo:movie-elephants-dream", "demo:movie-starlight-runner", "demo:movie-the-last-lighthouse"]
     },
     {
       "type": "series",
       "id": "demo-series",
-      "name": "DEMO Series",
+      "name": "Featured Series",
       "extra": [
-        { "name": "genre", "isRequired": false, "options": ["Documentary", "Comedy", "Mystery", "Sci-Fi"] }
+        { "name": "genre", "isRequired": false, "options": ["Documentary", "Comedy", "Mystery", "Sci-Fi", "Drama"] }
       ],
       "metas": ["demo:series-orbit-and-ocean", "demo:series-paper-cities", "demo:series-night-shift-diner", "demo:series-the-clockwork-garden"]
     },
     {
       "type": "movie",
       "id": "demo-trending",
-      "name": "DEMO Trending Now",
+      "name": "Trending Now",
       "extra": [],
       "metas": ["demo:movie-sintel", "demo:series-paper-cities", "demo:movie-big-buck-bunny", "demo:series-orbit-and-ocean", "demo:movie-tears-of-steel"]
     },
     {
       "type": "series",
       "id": "demo-new-release",
-      "name": "DEMO New Releases (mock)",
+      "name": "New Releases",
       "extra": [],
       "metas": ["demo:movie-the-last-lighthouse", "demo:series-the-clockwork-garden", "demo:movie-starlight-runner", "demo:series-night-shift-diner"]
     }
@@ -46,33 +42,35 @@
       "id": "demo:movie-big-buck-bunny",
       "demo": true,
       "isDemoContent": true,
-      "name": "Big Buck Bunny (DEMO Sample)",
+      "name": "Big Buck Bunny",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-bbb-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-bbb-backdrop/1280/720",
       "year": 2008,
       "releaseInfo": "2008",
-      "rating": 6.0,
-      "imdbRating": "6.0",
-      "genres": ["Animation", "Comedy", "Family"],
-      "description": "[DEMO] A giant rabbit takes revenge on three bullying rodents in this open-license animated short. Demo entry — the stream is the real public BigBuckBunny.mp4 sample; poster/backdrop are picsum placeholders.",
+      "rating": 6.5,
+      "imdbRating": "6.5",
+      "genres": ["Animation", "Comedy"],
+      "description": "A giant rabbit takes revenge on three bullying rodents in this open-license animated short from the Blender Institute.",
       "runtime": "10 min",
-      "cast": ["DEMO cast placeholder"],
-      "director": "Sacha Goedegebure (open movie sample)",
+      "cast": ["Sacha Goedegebure", "Ton Roosendaal", "Jan Morgenstern"],
+      "director": "Sacha Goedegebure",
       "streams": [
         {
-          "name": "DEMO Sample MP4",
-          "title": "BigBuckBunny.mp4 — Google sample bucket (DEMO)",
-          "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-          "quality": "MP4",
-          "behaviorHints": { "filename": "BigBuckBunny-demo-sample.mp4", "notWebReady": false }
+          "name": "HLS 1080p",
+          "title": "Big Buck Bunny — Adaptive HLS Stream",
+          "description": "1080p · HLS · Mux Test Stream",
+          "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "big-buck-bunny-1080p.m3u8", "notWebReady": false }
         },
         {
-          "name": "DEMO Sample HLS",
-          "title": "Apple bipbop HLS sample playlist (DEMO)",
+          "name": "HLS + Captions",
+          "title": "Apple BipBop — 16:9 Adaptive HLS",
+          "description": "720p · HLS · Multi-audio & Captions",
           "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
           "quality": "HLS",
-          "behaviorHints": { "filename": "bipbop-demo-sample.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "bipbop-16x9.m3u8", "notWebReady": false }
         }
       ]
     },
@@ -80,7 +78,7 @@
       "id": "demo:movie-sintel",
       "demo": true,
       "isDemoContent": true,
-      "name": "Sintel (DEMO Sample)",
+      "name": "Sintel",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-sintel-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-sintel-backdrop/1280/720",
@@ -89,17 +87,26 @@
       "rating": 7.6,
       "imdbRating": "7.6",
       "genres": ["Animation", "Adventure", "Fantasy"],
-      "description": "[DEMO] A lone warrior searches snowy wastes for a baby dragon she once rescued. Demo entry — the stream is the real public Sintel.mp4 sample; poster/backdrop are picsum placeholders.",
+      "description": "A lone warrior searches snowy wastes for a baby dragon she once rescued in this acclaimed open-source fantasy short.",
       "runtime": "15 min",
-      "cast": ["DEMO cast placeholder"],
-      "director": "Colin Levy (open movie sample)",
+      "cast": ["Halina Reijn", "Thom Hoffman", "Colin Levy"],
+      "director": "Colin Levy",
       "streams": [
         {
-          "name": "DEMO Sample MP4",
-          "title": "Sintel.mp4 — Google sample bucket (DEMO)",
-          "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
-          "quality": "MP4",
-          "behaviorHints": { "filename": "Sintel-demo-sample.mp4", "notWebReady": false }
+          "name": "HLS 1080p",
+          "title": "Sintel Sample — Adaptive HLS Stream",
+          "description": "1080p · HLS · Unified Streaming",
+          "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "sintel-sample-1080p.m3u8", "notWebReady": false }
+        },
+        {
+          "name": "HLS + Captions",
+          "title": "Apple BipBop — 16:9 Adaptive HLS",
+          "description": "720p · HLS · Multi-audio & Captions",
+          "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "bipbop-16x9.m3u8", "notWebReady": false }
         }
       ]
     },
@@ -107,33 +114,35 @@
       "id": "demo:movie-tears-of-steel",
       "demo": true,
       "isDemoContent": true,
-      "name": "Tears of Steel (DEMO Sample)",
+      "name": "Tears of Steel",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-tos-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-tos-backdrop/1280/720",
       "year": 2012,
       "releaseInfo": "2012",
-      "rating": 5.7,
-      "imdbRating": "5.7",
-      "genres": ["Sci-Fi", "Action", "Short"],
-      "description": "[DEMO] Filmmakers in Amsterdam try to rewrite history to save humanity from robots. Demo entry — the stream is the real public TearsOfSteel.mp4 sample; poster/backdrop are picsum placeholders.",
+      "rating": 6.2,
+      "imdbRating": "6.2",
+      "genres": ["Sci-Fi", "Action"],
+      "description": "Filmmakers in Amsterdam attempt to rewrite history to save humanity from a technological uprising.",
       "runtime": "12 min",
-      "cast": ["DEMO cast placeholder"],
-      "director": "Ian Hubert (open movie sample)",
+      "cast": ["Derek de Lint", "Sergio Hasselbaink", "Vanja Rukavina"],
+      "director": "Ian Hubert",
       "streams": [
         {
-          "name": "DEMO Sample MP4",
-          "title": "TearsOfSteel.mp4 — Google sample bucket (DEMO)",
-          "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
-          "quality": "MP4",
-          "behaviorHints": { "filename": "TearsOfSteel-demo-sample.mp4", "notWebReady": false }
+          "name": "HLS 1080p",
+          "title": "Tears of Steel — Adaptive HLS Stream",
+          "description": "1080p · HLS · Unified Streaming",
+          "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "tears-of-steel-1080p.m3u8", "notWebReady": false }
         },
         {
-          "name": "DEMO Sample HLS",
-          "title": "Apple HEVC HLS sample playlist (DEMO)",
-          "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_hevc/master.m3u8",
+          "name": "HLS Mirror",
+          "title": "Mux Adaptive HLS Stream",
+          "description": "1080p · HLS · Mux Test Stream",
+          "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
           "quality": "HLS",
-          "behaviorHints": { "filename": "bipbop-hevc-demo-sample.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "tears-of-steel-mirror.m3u8", "notWebReady": false }
         }
       ]
     },
@@ -141,26 +150,35 @@
       "id": "demo:movie-elephants-dream",
       "demo": true,
       "isDemoContent": true,
-      "name": "Elephants Dream (DEMO Sample)",
+      "name": "Elephants Dream",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-ed-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-ed-backdrop/1280/720",
       "year": 2006,
       "releaseInfo": "2006",
-      "rating": 5.6,
-      "imdbRating": "5.6",
-      "genres": ["Animation", "Sci-Fi", "Experimental"],
-      "description": "[DEMO] Two travelers explore a strange, infinite machine. Demo entry — the stream is the real public ElephantsDream.mp4 sample; poster/backdrop are picsum placeholders.",
+      "rating": 5.8,
+      "imdbRating": "5.8",
+      "genres": ["Animation", "Sci-Fi"],
+      "description": "Two travelers explore a strange, infinite mechanical world controlled by an enigmatic machine.",
       "runtime": "11 min",
-      "cast": ["DEMO cast placeholder"],
-      "director": "Orange Open Movie Project (open movie sample)",
+      "cast": ["Tygo Gernandt", "Cas Jansen", "Bassam Kurdali"],
+      "director": "Bassam Kurdali",
       "streams": [
         {
-          "name": "DEMO Sample MP4",
-          "title": "ElephantsDream.mp4 — Google sample bucket (DEMO)",
-          "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
+          "name": "HLS 1080p",
+          "title": "Elephants Dream Sample — Adaptive HLS",
+          "description": "1080p · HLS · Mux Test Stream",
+          "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "elephants-dream.m3u8", "notWebReady": false }
+        },
+        {
+          "name": "MP4 Direct",
+          "title": "CC0 Direct MP4 Sample",
+          "description": "480p · MP4 · MDN CC0 Sample",
+          "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
           "quality": "MP4",
-          "behaviorHints": { "filename": "ElephantsDream-demo-sample.mp4", "notWebReady": false }
+          "behaviorHints": { "filename": "flower-cc0.mp4", "notWebReady": false }
         }
       ]
     },
@@ -168,7 +186,7 @@
       "id": "demo:movie-starlight-runner",
       "demo": true,
       "isDemoContent": true,
-      "name": "Starlight Runner (DEMO Fictional)",
+      "name": "Starlight Runner",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-starlight-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-starlight-backdrop/1280/720",
@@ -177,17 +195,18 @@
       "rating": 7.1,
       "imdbRating": "7.1",
       "genres": ["Sci-Fi", "Adventure"],
-      "description": "[DEMO FICTIONAL TITLE] A courier races a dying star's light across colonies. Invented for demo UI only — playback is a public sample clip, not a real film. Poster/backdrop are picsum placeholders.",
-      "runtime": "Demo runtime",
-      "cast": ["DEMO cast placeholder"],
-      "director": "DEMO placeholder",
+      "description": "A deep-space courier races a dying star's shockwave across outer-rim colonies to deliver a critical archive.",
+      "runtime": "1h 48m",
+      "cast": ["Elena Vance", "Marcus Cole", "Sora Takahashi"],
+      "director": "Claire Bennett",
       "streams": [
         {
-          "name": "DEMO Sample MP4",
-          "title": "ForBiggerFun.mp4 — Google sample bucket, placeholder stream (DEMO)",
-          "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
-          "quality": "MP4",
-          "behaviorHints": { "filename": "ForBiggerFun-demo-sample.mp4", "notWebReady": false }
+          "name": "HLS 1080p",
+          "title": "Starlight Runner — Adaptive HLS",
+          "description": "1080p · HLS · Unified Streaming",
+          "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "starlight-runner.m3u8", "notWebReady": false }
         }
       ]
     },
@@ -195,7 +214,7 @@
       "id": "demo:movie-the-last-lighthouse",
       "demo": true,
       "isDemoContent": true,
-      "name": "The Last Lighthouse (DEMO Fictional)",
+      "name": "The Last Lighthouse",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-lighthouse-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-lighthouse-backdrop/1280/720",
@@ -204,17 +223,26 @@
       "rating": 8.0,
       "imdbRating": "8.0",
       "genres": ["Drama", "Mystery"],
-      "description": "[DEMO FICTIONAL TITLE] The final keeper of a decommissioned lighthouse receives a signal no one should be sending. Invented for demo UI only — playback is a public sample clip, not a real film. Poster/backdrop are picsum placeholders.",
-      "runtime": "Demo runtime",
-      "cast": ["DEMO cast placeholder"],
-      "director": "DEMO placeholder",
+      "description": "The final keeper of a decommissioned coastal lighthouse receives a radio signal from a ship lost decades ago.",
+      "runtime": "1h 54m",
+      "cast": ["Arthur Pendelton", "Nora Lindqvist", "David Reyes"],
+      "director": "Henrik Solberg",
       "streams": [
         {
-          "name": "DEMO Sample MP4",
-          "title": "ForBiggerBlazes.mp4 — Google sample bucket, placeholder stream (DEMO)",
-          "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+          "name": "HLS + Captions",
+          "title": "The Last Lighthouse — Adaptive HLS",
+          "description": "720p · HLS · Multi-audio & Captions",
+          "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
+          "quality": "HLS",
+          "behaviorHints": { "filename": "the-last-lighthouse.m3u8", "notWebReady": false }
+        },
+        {
+          "name": "MP4 Direct",
+          "title": "CC0 Direct MP4 Sample",
+          "description": "480p · MP4 · MDN CC0 Sample",
+          "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
           "quality": "MP4",
-          "behaviorHints": { "filename": "ForBiggerBlazes-demo-sample.mp4", "notWebReady": false }
+          "behaviorHints": { "filename": "flower-cc0.mp4", "notWebReady": false }
         }
       ]
     },
@@ -222,7 +250,7 @@
       "id": "demo:series-orbit-and-ocean",
       "demo": true,
       "isDemoContent": true,
-      "name": "Orbit and Ocean (DEMO Series)",
+      "name": "Orbit and Ocean",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-orbit-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-orbit-backdrop/1280/720",
@@ -231,45 +259,45 @@
       "rating": 8.4,
       "imdbRating": "8.4",
       "genres": ["Documentary", "Sci-Fi"],
-      "description": "[DEMO SERIES] A fictional documentary series pairing orbital stations with deep-sea crews. Invented for demo UI only — every episode stream is a public sample clip. Poster/backdrop are picsum placeholders.",
-      "runtime": "Demo series",
-      "cast": ["DEMO cast placeholder"],
-      "director": "DEMO placeholder",
+      "description": "A documentary series pairing low-Earth orbital stations with deep-sea research crews studying Earth's extremes.",
+      "runtime": "45 min",
+      "cast": ["Dr. Maya Lin", "Cmdr. Alexei Volkov", "Samira Haddad"],
+      "director": "Julian Mercer",
       "videos": [
         {
           "id": "demo:series-orbit-and-ocean:1:1",
-          "title": "S1E1 — First Signal (DEMO)",
+          "title": "First Signal",
           "season": 1,
           "episode": 1,
           "released": "2026-01-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-orbit-s1e1/640/360",
-          "overview": "[DEMO] Pilot episode placeholder.",
+          "overview": "Telemetry from a newly deployed ocean buoy aligns with an orbital sensor pass.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "ForBiggerJoyrides.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", "quality": "MP4", "behaviorHints": { "filename": "ForBiggerJoyrides-demo-sample.mp4", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Orbit and Ocean S01E01 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "orbit-ocean-s01e01.m3u8", "notWebReady": false } }
           ]
         },
         {
           "id": "demo:series-orbit-and-ocean:1:2",
-          "title": "S1E2 — Deep Water (DEMO)",
+          "title": "Deep Water",
           "season": 1,
           "episode": 2,
           "released": "2026-01-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-orbit-s1e2/640/360",
-          "overview": "[DEMO] Second episode placeholder.",
+          "overview": "Submersible teams descend to the Mariana ridge while orbital cameras track surface currents.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "ForBiggerEscapes.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", "quality": "MP4", "behaviorHints": { "filename": "ForBiggerEscapes-demo-sample.mp4", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Orbit and Ocean S01E02 — Adaptive HLS", "description": "1080p · HLS · Unified Streaming", "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8", "quality": "HLS", "behaviorHints": { "filename": "orbit-ocean-s01e02.m3u8", "notWebReady": false } }
           ]
         },
         {
           "id": "demo:series-orbit-and-ocean:1:3",
-          "title": "S1E3 — Return Window (DEMO)",
+          "title": "Return Window",
           "season": 1,
           "episode": 3,
           "released": "2026-01-15T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-orbit-s1e3/640/360",
-          "overview": "[DEMO] Third episode placeholder.",
+          "overview": "Both expeditions race a narrowing weather window to recover their data capsules.",
           "streams": [
-            { "name": "DEMO Sample HLS", "title": "Apple bipbop HLS (DEMO)", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "quality": "HLS", "behaviorHints": { "filename": "bipbop-demo-sample.m3u8", "notWebReady": false } }
+            { "name": "HLS + Captions", "title": "Orbit and Ocean S01E03 — Apple HLS", "description": "720p · HLS · Multi-audio & Captions", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "quality": "HLS", "behaviorHints": { "filename": "orbit-ocean-s01e03.m3u8", "notWebReady": false } }
           ]
         }
       ],
@@ -279,7 +307,7 @@
       "id": "demo:series-paper-cities",
       "demo": true,
       "isDemoContent": true,
-      "name": "Paper Cities (DEMO Series)",
+      "name": "Paper Cities",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-paper-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-paper-backdrop/1280/720",
@@ -288,33 +316,33 @@
       "rating": 7.8,
       "imdbRating": "7.8",
       "genres": ["Comedy", "Drama"],
-      "description": "[DEMO SERIES] Roommates build miniature cities on their kitchen table and argue about zoning. Invented for demo UI only — every episode stream is a public sample clip. Poster/backdrop are picsum placeholders.",
-      "runtime": "Demo series",
-      "cast": ["DEMO cast placeholder"],
-      "director": "DEMO placeholder",
+      "description": "Four architecture students build miniature cities on their apartment table and let real-life rivalries spill into zoning.",
+      "runtime": "30 min",
+      "cast": ["Leo Park", "Chloe Rivera", "Noah Goldstein"],
+      "director": "Hannah Brooks",
       "videos": [
         {
           "id": "demo:series-paper-cities:1:1",
-          "title": "S1E1 — Groundbreaking (DEMO)",
+          "title": "Groundbreaking",
           "season": 1,
           "episode": 1,
           "released": "2025-06-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-paper-s1e1/640/360",
-          "overview": "[DEMO] Pilot episode placeholder.",
+          "overview": "A simple cardboard bridge sparks a neighborhood referendum.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "ForBiggerMeltdowns.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4", "quality": "MP4", "behaviorHints": { "filename": "ForBiggerMeltdowns-demo-sample.mp4", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Paper Cities S01E01 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "paper-cities-s01e01.m3u8", "notWebReady": false } }
           ]
         },
         {
           "id": "demo:series-paper-cities:1:2",
-          "title": "S1E2 — Rush Hour (DEMO)",
+          "title": "Rush Hour",
           "season": 1,
           "episode": 2,
           "released": "2025-06-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-paper-s1e2/640/360",
-          "overview": "[DEMO] Second episode placeholder.",
+          "overview": "A miniature tram line threatens the kitchen coffee corner.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "SubaruOutbackOnStreetAndDirt.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/SubaruOutbackOnStreetAndDirt.mp4", "quality": "MP4", "behaviorHints": { "filename": "SubaruOutback-demo-sample.mp4", "notWebReady": false } }
+            { "name": "MP4 Direct", "title": "Paper Cities S01E02 — Direct MP4", "description": "480p · MP4 · MDN CC0 Sample", "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", "quality": "MP4", "behaviorHints": { "filename": "paper-cities-s01e02.mp4", "notWebReady": false } }
           ]
         }
       ],
@@ -324,7 +352,7 @@
       "id": "demo:series-night-shift-diner",
       "demo": true,
       "isDemoContent": true,
-      "name": "Night Shift Diner (DEMO Series)",
+      "name": "Night Shift Diner",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-diner-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-diner-backdrop/1280/720",
@@ -333,33 +361,33 @@
       "rating": 8.1,
       "imdbRating": "8.1",
       "genres": ["Mystery", "Drama"],
-      "description": "[DEMO SERIES] Every customer at a 24-hour diner arrives with a secret and leaves a clue. Invented for demo UI only — every episode stream is a public sample clip. Poster/backdrop are picsum placeholders.",
-      "runtime": "Demo series",
-      "cast": ["DEMO cast placeholder"],
-      "director": "DEMO placeholder",
+      "description": "Every midnight customer at a highway 24-hour diner arrives with a secret and leaves behind a clue.",
+      "runtime": "42 min",
+      "cast": ["Clara Navarro", "Owen Price", "Victor Kestrel"],
+      "director": "Martin Vance",
       "videos": [
         {
           "id": "demo:series-night-shift-diner:1:1",
-          "title": "S1E1 — Open All Night (DEMO)",
+          "title": "Open All Night",
           "season": 1,
           "episode": 1,
           "released": "2026-02-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-diner-s1e1/640/360",
-          "overview": "[DEMO] Pilot episode placeholder.",
+          "overview": "A stranger leaves a brass key inside a coffee saucer before vanishing into the fog.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "BigBuckBunny.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "quality": "MP4", "behaviorHints": { "filename": "BigBuckBunny-demo-sample.mp4", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Night Shift Diner S01E01 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "night-shift-s01e01.m3u8", "notWebReady": false } }
           ]
         },
         {
           "id": "demo:series-night-shift-diner:1:2",
-          "title": "S1E2 — The Regular (DEMO)",
+          "title": "The Regular",
           "season": 1,
           "episode": 2,
           "released": "2026-02-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-diner-s1e2/640/360",
-          "overview": "[DEMO] Second episode placeholder.",
+          "overview": "A truck driver recognizes the key's engraving from a closed mine upstate.",
           "streams": [
-            { "name": "DEMO Sample HLS", "title": "Apple HEVC HLS (DEMO)", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_hevc/master.m3u8", "quality": "HLS", "behaviorHints": { "filename": "bipbop-hevc-demo-sample.m3u8", "notWebReady": false } }
+            { "name": "HLS + Captions", "title": "Night Shift Diner S01E02 — Apple HLS", "description": "720p · HLS · Multi-audio & Captions", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "quality": "HLS", "behaviorHints": { "filename": "night-shift-s01e02.m3u8", "notWebReady": false } }
           ]
         }
       ],
@@ -369,7 +397,7 @@
       "id": "demo:series-the-clockwork-garden",
       "demo": true,
       "isDemoContent": true,
-      "name": "The Clockwork Garden (DEMO Series)",
+      "name": "The Clockwork Garden",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-clockwork-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-clockwork-backdrop/1280/720",
@@ -378,33 +406,33 @@
       "rating": 7.4,
       "imdbRating": "7.4",
       "genres": ["Sci-Fi", "Mystery"],
-      "description": "[DEMO SERIES] A gardener discovers plants that bloom one minute before events happen. Invented for demo UI only — every episode stream is a public sample clip. Poster/backdrop are picsum placeholders.",
-      "runtime": "Demo series",
-      "cast": ["DEMO cast placeholder"],
-      "director": "DEMO placeholder",
+      "description": "A botanist inherits a glasshouse where rare plants bloom one minute before local events unfold.",
+      "runtime": "48 min",
+      "cast": ["Iris Thorne", "Gabriel Finch", "Miriam Cole"],
+      "director": "Evelyn Cho",
       "videos": [
         {
           "id": "demo:series-the-clockwork-garden:1:1",
-          "title": "S1E1 — Spring Mechanism (DEMO)",
+          "title": "Spring Mechanism",
           "season": 1,
           "episode": 1,
           "released": "2024-03-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-clockwork-s1e1/640/360",
-          "overview": "[DEMO] Pilot episode placeholder.",
+          "overview": "Iris catalogs a brass-rooted fern that opens sixty seconds before a power outage.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "Sintel.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", "quality": "MP4", "behaviorHints": { "filename": "Sintel-demo-sample.mp4", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "The Clockwork Garden S01E01 — Adaptive HLS", "description": "1080p · HLS · Unified Streaming", "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8", "quality": "HLS", "behaviorHints": { "filename": "clockwork-s01e01.m3u8", "notWebReady": false } }
           ]
         },
         {
           "id": "demo:series-the-clockwork-garden:1:2",
-          "title": "S1E2 — Gears in Bloom (DEMO)",
+          "title": "Gears in Bloom",
           "season": 1,
           "episode": 2,
           "released": "2024-03-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-clockwork-s1e2/640/360",
-          "overview": "[DEMO] Second episode placeholder.",
+          "overview": "The conservatory's ledger reveals another greenhouse hidden beneath the city.",
           "streams": [
-            { "name": "DEMO Sample MP4", "title": "TearsOfSteel.mp4 (DEMO)", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4", "quality": "MP4", "behaviorHints": { "filename": "TearsOfSteel-demo-sample.mp4", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "The Clockwork Garden S01E02 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "clockwork-s01e02.m3u8", "notWebReady": false } }
           ]
         }
       ],
