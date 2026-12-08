@@ -899,7 +899,7 @@ export default function SettingsScreen() {
                     autoCapitalize="off"
                     autoCorrect="off"
                     spellCheck={false}
-                    placeholder="wss://wisp.unkernel.dev:6680/"
+                    placeholder="wss://anura.pro/"
                     className={inputClass}
                   />
                 </label>
@@ -914,6 +914,29 @@ export default function SettingsScreen() {
                 >
                   Save Wisp
                 </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-[var(--color-dim)]">Presets:</span>
+                {(
+                  [
+                    ['Anura', 'wss://anura.pro/'],
+                    ['Mercury', 'wss://wisp.mercurywork.shop/'],
+                    ['Unkernel (localhost)', 'wss://wisp.unkernel.dev:6680/'],
+                  ] as const
+                ).map(([label, url]) => (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => {
+                      setWispUrl(url);
+                      setWispInput(url);
+                      setMessage(`Wisp preset selected: ${label}`);
+                    }}
+                    className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-text)]"
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
           )}

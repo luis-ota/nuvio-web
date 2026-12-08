@@ -13,7 +13,14 @@ export interface UnkernelState {
 }
 
 const WISP_URL_KEY = 'nuvio-web.v1.unkernelWispUrl';
-export const DEFAULT_WISP_URL = 'wss://wisp.unkernel.dev:6680/';
+const LEGACY_LOCALHOST_WISP = 'wss://wisp.unkernel.dev:6680/';
+export const DEFAULT_WISP_URL = 'wss://anura.pro/';
+export const DEFAULT_WISP_FALLBACKS = [
+  'wss://anura.pro/',
+  'wss://anura.pro/wisp/',
+  'wss://wisp.mercurywork.shop/',
+  'wss://wisp.unkernel.dev:6680/',
+] as const;
 const GUEST_PORT = 11470;
 const MAX_LOGS = 80;
 
@@ -56,10 +63,51 @@ export function isUnkernelSupported(): boolean {
 
 export function getWispUrl(): string {
   try {
-    return localStorage.getItem(WISP_URL_KEY) || DEFAULT_WISP_URL;
+    const saved = localStorage.getItem(WISP_URL_KEY);
+    if (!saved) return DEFAULT_WISP_URL;
+    const isLocalhost =
+      typeof window !== 'undefined' && window.location.hostname === 'localhost';
+    if (!isLocalhost && saved === LEGACY_LOCALHOST_WISP) {
+      return DEFAULT_WISP_URL;
+    }
+    return saved;
   } catch {
     return DEFAULT_WISP_URL;
   }
+}
+
+export function getWispServerList(): string[] {
+  let saved = '';
+  try {
+    saved = localStorage.getItem(WISP_URL_KEY) ?? '';
+  } catch {
+    saved = '';
+  }
+  const isLocalhost =
+    typeof window !== 'undefined' && window.location.hostname === 'localhost';
+  const useSaved =
+    Boolean(saved) && (isLocalhost || saved !== LEGACY_LOCALHOST_WISP);
+
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (url: string) => {
+    const trimmed = url.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ordered.push(trimmed);
+  };
+
+  if (useSaved) {
+    add(saved);
+  }
+  for (const fallback of DEFAULT_WISP_FALLBACKS) {
+    if (!isLocalhost && fallback === LEGACY_LOCALHOST_WISP) continue;
+    add(fallback);
+  }
+  if (isLocalhost) {
+    add(LEGACY_LOCALHOST_WISP);
+  }
+  return ordered;
 }
 
 export function setWispUrl(url: string): void {
@@ -237,11 +285,11 @@ export async function startUnkernelServer(): Promise<void> {
       setState({ stage: 'Loading Unkernel WebAssembly module...' });
       const unkernel = await import('unkernel/web');
 
-      const wispUrl = getWispUrl();
+      const wispServers = getWispServerList();
       const distroUrl = new URL('./unkernel/alpine.erofs', window.location.href).href;
-      appendLog(`Booting Alpine Linux (Wisp: ${wispUrl})...`);
+      appendLog(`Booting Alpine Linux (Wisp: ${wispServers.join(', ')})...`);
 
-      const net = unkernel.wispBackend([wispUrl], {
+      const net = unkernel.wispBackend(wispServers, {
         log: (m) => appendLog(m.startsWith('[') ? m : `[net] ${m}`),
       });
 
