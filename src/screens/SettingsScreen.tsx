@@ -13,6 +13,7 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
+  Server,
   Smartphone,
   Trash2,
   Upload,
@@ -21,8 +22,10 @@ import {
 import {
   fetchManifest,
   getProxyTemplate,
+  getStreamingServerUrl,
   normalizeManifestUrl,
   setProxyTemplate,
+  setStreamingServerUrl,
 } from '../lib/addon-client';
 import {
   addAddon,
@@ -56,6 +59,7 @@ import {
 } from '../lib/theme-store';
 
 const CINEMETA_PRESET = 'https://v3-cinemeta.strem.io/manifest.json';
+const LOCAL_STREMIO_URL = 'http://127.0.0.1:11470';
 
 function maskUrl(url: string): string {
   try {
@@ -85,6 +89,9 @@ export default function SettingsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [proxyInput, setProxyInput] = useState(() => getProxyTemplate());
+  const [streamingServerInput, setStreamingServerInput] = useState(() => getStreamingServerUrl());
+  const [streamingMsg, setStreamingMsg] = useState<string | null>(null);
+  const [streamingErr, setStreamingErr] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
@@ -538,11 +545,11 @@ export default function SettingsScreen() {
               </form>
             )
           ) : (
-            <div className="mt-4 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-300">
-                  <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">
+            <div className="mt-4 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] p-3.5">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                <p className="flex min-w-0 flex-1 items-start gap-1.5 text-sm font-medium text-emerald-300 sm:items-center">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 sm:mt-0" aria-hidden="true" />
+                  <span className="min-w-0 break-all">
                     Connected{sync.session.email ? ` as ${sync.session.email}` : ''}
                   </span>
                 </p>
@@ -629,7 +636,7 @@ export default function SettingsScreen() {
               Custom sync server (advanced)
             </summary>
             <div className="mt-2.5 space-y-2.5 border-t border-[var(--color-line)] pt-3">
-              <p className="text-xs text-[var(--color-dim)]">
+              <p className="break-all text-xs text-[var(--color-dim)]">
                 Default: {sync.config.url}. Changing this signs you out.
               </p>
               <label className="block">
@@ -701,6 +708,100 @@ export default function SettingsScreen() {
                 3. Tap <strong className="text-[var(--color-text)]">Add</strong> for full-screen playback and persistent storage.
               </li>
             </ol>
+          )}
+        </section>
+
+        {/* Streaming Server (Torrent Playback) */}
+        <section className={cardClass} aria-labelledby="streaming-server-heading">
+          <div className="flex items-center gap-2.5">
+            <Server className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+            <h2 id="streaming-server-heading" className="text-base font-semibold">
+              Streaming Server (Torrent Playback)
+            </h2>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+            Browsers cannot stream raw BitTorrent P2P directly. Point to a Stremio Service or
+            compatible torrent streaming server so infoHash streams play directly in the web
+            player.
+          </p>
+          <div className="mt-3.5 flex flex-col gap-2.5 sm:flex-row">
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Streaming server URL</span>
+              <input
+                value={streamingServerInput}
+                onChange={(e) => setStreamingServerInput(e.target.value)}
+                type="url"
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={LOCAL_STREMIO_URL}
+                className={inputClass}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setStreamingErr(null);
+                setStreamingMsg(null);
+                const trimmed = streamingServerInput.trim().replace(/\/+$/, '');
+                if (trimmed) {
+                  try {
+                    const parsed = new URL(trimmed);
+                    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                      setStreamingErr('Streaming server URL must start with http:// or https://.');
+                      return;
+                    }
+                  } catch {
+                    setStreamingErr('Enter a valid streaming server URL (for example http://127.0.0.1:11470).');
+                    return;
+                  }
+                }
+                setStreamingServerUrl(trimmed);
+                setStreamingServerInput(getStreamingServerUrl());
+                setStreamingMsg(
+                  trimmed
+                    ? 'Streaming server saved. P2P torrent streams will route through it.'
+                    : 'Streaming server cleared.',
+                );
+              }}
+              className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-2xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-ink)]"
+            >
+              Save
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-[var(--color-dim)]">Quick fill:</span>
+            <button
+              type="button"
+              onClick={() => {
+                setStreamingErr(null);
+                setStreamingServerInput(LOCAL_STREMIO_URL);
+                setStreamingServerUrl(LOCAL_STREMIO_URL);
+                setStreamingMsg('Local Stremio streaming server saved (127.0.0.1:11470).');
+              }}
+              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 text-xs font-medium text-[var(--color-text)]"
+            >
+              Local Stremio (127.0.0.1:11470)
+            </button>
+          </div>
+          {streamingMsg && (
+            <p
+              role="status"
+              className="mt-3 flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+            >
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{streamingMsg}</span>
+            </p>
+          )}
+          {streamingErr && (
+            <p
+              role="alert"
+              className="mt-3 flex items-center gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{streamingErr}</span>
+            </p>
           )}
         </section>
 

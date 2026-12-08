@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronLeft,
+  ExternalLink,
   Layers,
   Maximize,
   Minimize,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   attachPlayer,
+  buildExternalPlayerUrls,
   type PlayerAudioTrack,
   type PlayerHandle,
   type PlayerLevel,
@@ -82,7 +84,7 @@ export default function PlayerScreen() {
   const initial = getPendingPlay();
   const [current, setCurrent] = useState<PlayRequest | null>(initial);
   const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -183,8 +185,29 @@ export default function PlayerScreen() {
     if (!video) return;
     pokeChrome();
     if (video.paused) {
-      void video.play().catch(() => undefined);
+      setBuffering(true);
+      video
+        .play()
+        .then(() => {
+          setBuffering(false);
+        })
+        .catch((err: unknown) => {
+          setBuffering(false);
+          setPlaying(false);
+          if (
+            err instanceof DOMException &&
+            (err.name === 'NotAllowedError' || err.name === 'AbortError')
+          ) {
+            return;
+          }
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Playback could not start. Try another source or open in an external player.';
+          setError(msg);
+        });
     } else {
+      setBuffering(false);
       video.pause();
     }
   }, [pokeChrome]);
@@ -252,7 +275,7 @@ export default function PlayerScreen() {
     const video = videoRef.current;
     if (!video || !current) return;
     setError(null);
-    setReady(false);
+    setBuffering(false);
     setEndedNext(null);
     setCountdown(null);
     setLevels([]);
@@ -267,7 +290,10 @@ export default function PlayerScreen() {
         : null;
 
     const handle = attachPlayer(video, current.url, {
-      onError: (message) => setError(message),
+      onError: (message) => {
+        setBuffering(false);
+        setError(message);
+      },
       onLevels: (nextLevels) => setLevels(nextLevels),
       onAudioTracks: (nextAudio) => setAudioTracks(nextAudio),
     });
@@ -289,7 +315,6 @@ export default function PlayerScreen() {
     };
 
     const onLoaded = () => {
-      setReady(true);
       setDuration(Number.isFinite(video.duration) ? video.duration : 0);
       video.playbackRate = playbackRate;
       tryResumeSeek(false);
@@ -297,8 +322,14 @@ export default function PlayerScreen() {
     };
 
     const onCanPlay = () => {
-      setReady(true);
+      setBuffering(false);
       tryResumeSeek(true);
+    };
+
+    const onWaiting = () => setBuffering(true);
+    const onPlaying = () => {
+      setBuffering(false);
+      setPlaying(true);
     };
 
     const onTime = () => {
@@ -310,6 +341,7 @@ export default function PlayerScreen() {
 
     const onPlay = () => setPlaying(true);
     const onPause = () => {
+      setBuffering(false);
       setPlaying(false);
       saveProgress();
     };
@@ -353,6 +385,8 @@ export default function PlayerScreen() {
 
     video.addEventListener('loadedmetadata', onLoaded);
     video.addEventListener('canplay', onCanPlay);
+    video.addEventListener('waiting', onWaiting);
+    video.addEventListener('playing', onPlaying);
     video.addEventListener('timeupdate', onTime);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
@@ -363,6 +397,8 @@ export default function PlayerScreen() {
       handle.destroy();
       video.removeEventListener('loadedmetadata', onLoaded);
       video.removeEventListener('canplay', onCanPlay);
+      video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('playing', onPlaying);
       video.removeEventListener('timeupdate', onTime);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
@@ -639,6 +675,15 @@ export default function PlayerScreen() {
   }
 
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
+  const externalPlayerItems = useMemo(() => {
+    if (!current?.url) return null;
+    const urls = buildExternalPlayerUrls(current.url);
+    return [
+      { label: 'Outplayer', href: urls.outplayer },
+      { label: 'Infuse', href: urls.infuse },
+      { label: 'VLC', href: urls.vlc },
+    ];
+  }, [current?.url]);
 
   return (
     <main className="bg-black text-white select-none">
@@ -654,7 +699,7 @@ export default function PlayerScreen() {
           ref={videoRef}
           className="h-full w-full object-contain"
           playsInline
-          preload="metadata"
+          preload="auto"
         />
 
         {/* Tap zones: single tap toggles chrome, double-tap left/right seeks ±10s */}
@@ -698,7 +743,7 @@ export default function PlayerScreen() {
         )}
 
         {/* Loading spinner */}
-        {!ready && !error && (
+        {buffering && !error && !endedNext && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div
               className="h-10 w-10 animate-spin rounded-full border-2 border-white/25 border-t-[var(--color-accent)]"
@@ -708,7 +753,7 @@ export default function PlayerScreen() {
         )}
 
         {/* Center Nuvio transport overlay */}
-        {ready && !error && !endedNext && !activeSheet && (chrome || !playing) && (
+        {!error && !endedNext && !activeSheet && (chrome || !playing) && !buffering && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-7 sm:gap-10">
             <button
               type="button"
@@ -789,6 +834,23 @@ export default function PlayerScreen() {
                 Back
               </button>
             </div>
+            {externalPlayerItems && (
+              <div className="mt-5 w-full max-w-sm border-t border-white/10 pt-4">
+                <p className="text-xs font-medium text-zinc-400">Open in External Player</p>
+                <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+                  {externalPlayerItems.map((item) => (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium text-white ring-1 ring-white/15 hover:bg-white/15"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      {item.label}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1245,6 +1307,25 @@ export default function PlayerScreen() {
                         );
                       })}
                     </ul>
+                  )}
+                  {externalPlayerItems && (
+                    <div className="mt-4 border-t border-white/10 pt-4">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                        Open in External Player
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {externalPlayerItems.map((item) => (
+                          <a
+                            key={item.label}
+                            href={item.href}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium text-white ring-1 ring-white/15 hover:bg-white/15"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            {item.label}
+                          </a>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

@@ -83,13 +83,31 @@ export interface PlayRequest {
   next?: NextEpisodeRef;
 }
 
+const PENDING_PLAY_KEY = 'nuvio-web.v1.pendingPlay';
 let pendingPlay: PlayRequest | null = null;
 
 export function playStream(request: PlayRequest): void {
   pendingPlay = request;
+  try {
+    sessionStorage.setItem(PENDING_PLAY_KEY, JSON.stringify(request));
+  } catch {
+    /* ignore sessionStorage errors */
+  }
   navigate('/player');
 }
 
 export function getPendingPlay(): PlayRequest | null {
-  return pendingPlay;
+  if (pendingPlay) return pendingPlay;
+  try {
+    const raw = sessionStorage.getItem(PENDING_PLAY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PlayRequest;
+    if (parsed && typeof parsed.url === 'string' && typeof parsed.videoId === 'string') {
+      pendingPlay = parsed;
+      return parsed;
+    }
+  } catch {
+    /* ignore corrupt sessionStorage */
+  }
+  return null;
 }

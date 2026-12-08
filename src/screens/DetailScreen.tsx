@@ -1,18 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   CheckCircle2,
   ChevronLeft,
+  Copy,
   ExternalLink,
+  HardDrive,
+  Info,
+  Magnet,
   Play,
   Plus,
   RefreshCw,
+  Server,
   Star,
   User,
   Users,
 } from 'lucide-react';
-import { fetchMeta } from '../lib/addon-client';
+import { addonSupportsResource, fetchMeta } from '../lib/addon-client';
 import { enabledAddons } from '../lib/addon-store';
 import { getDemoMeta, isDemoId } from '../lib/demo';
 import {
@@ -30,6 +35,9 @@ import {
   type EnrichedStream,
 } from '../lib/streams';
 import type { Meta, VideoEpisode } from '../lib/types';
+
+type StreamFilter = 'all' | 'playable' | '4k' | '1080p' | '720p';
+const PAGE_SIZE = 25;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '';
@@ -55,7 +63,9 @@ async function loadMeta(type: string, id: string): Promise<Meta> {
     if (!demo) throw new Error('This demo title could not be found.');
     return demo;
   }
-  const addons = enabledAddons();
+  const addons = enabledAddons().filter((a) =>
+    addonSupportsResource(a.manifest, 'meta', type, id),
+  );
   const errors: string[] = [];
   for (const addon of addons) {
     try {
@@ -66,7 +76,7 @@ async function loadMeta(type: string, id: string): Promise<Meta> {
   }
   throw new Error(
     addons.length === 0
-      ? 'No addons installed, so details can only come from the demo catalog.'
+      ? 'No metadata addon is installed for this title.'
       : `No installed addon returned details for this title. ${errors[0] ?? ''}`,
   );
 }
@@ -88,6 +98,12 @@ export default function DetailScreen({
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [streams, setStreams] = useState<AggregateResult | null>(null);
   const [streamsLoading, setStreamsLoading] = useState(false);
+  const [streamFilter, setStreamFilter] = useState<StreamFilter>('all');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [streamsHighlighted, setStreamsHighlighted] = useState(false);
+
+  const streamsSectionRef = useRef<HTMLElement | null>(null);
 
   const handleBack = useCallback(() => {
     if (window.history.length > 1) {
@@ -171,6 +187,8 @@ export default function DetailScreen({
     let cancelled = false;
     setStreamsLoading(true);
     setStreams(null);
+    setStreamFilter('all');
+    setVisibleCount(PAGE_SIZE);
     const streamId = selectedVideo ? selectedVideo.id : meta.id;
     const demoStreams = selectedVideo ? selectedVideo.streams : meta.streams;
     aggregateStreams(meta.type, streamId, demoStreams)
@@ -193,7 +211,8 @@ export default function DetailScreen({
 
   const playEnriched = useCallback(
     (stream: EnrichedStream) => {
-      if (!meta || !stream.playable || !stream.url) return;
+      const targetUrl = stream.playableUrl ?? stream.url;
+      if (!meta || !stream.playable || !targetUrl) return;
       const videoId = selectedVideo?.id ?? meta.id;
       recordHistory({
         id: meta.id,
@@ -203,7 +222,7 @@ export default function DetailScreen({
         year: meta.year,
       });
       playStream({
-        url: stream.url,
+        url: targetUrl,
         title: selectedVideo
           ? `${meta.name} — ${selectedVideo.title ?? ''}`.trim()
           : meta.name,
@@ -221,10 +240,65 @@ export default function DetailScreen({
     [meta, selectedVideo, nextEpisode],
   );
 
-  const playFirst = useCallback(() => {
-    const first = streams?.streams.find((s) => s.playable && s.url);
-    if (first) playEnriched(first);
-  }, [streams, playEnriched]);
+  const firstPlayable = useMemo(
+    () => streams?.streams.find((s) => s.playable && (s.playableUrl ?? s.url)),
+    [streams],
+  );
+
+  const scrollToStreams = useCallback(() => {
+    streamsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setStreamsHighlighted(true);
+    window.setTimeout(() => setStreamsHighlighted(false), 1800);
+  }, []);
+
+  const handlePrimaryPlay = useCallback(() => {
+    if (streamsLoading) return;
+    if (firstPlayable) {
+      playEnriched(firstPlayable);
+      return;
+    }
+    if (streams && streams.streams.length > 0) {
+      scrollToStreams();
+    }
+  }, [streamsLoading, firstPlayable, playEnriched, streams, scrollToStreams]);
+
+  const filteredStreams = useMemo(() => {
+    const list = streams?.streams ?? [];
+    switch (streamFilter) {
+      case 'playable':
+        return list.filter((s) => s.playable);
+      case '4k':
+        return list.filter((s) => s.badges.includes('4K'));
+      case '1080p':
+        return list.filter((s) => s.badges.includes('1080p'));
+      case '720p':
+        return list.filter((s) => s.badges.includes('720p'));
+      default:
+        return list;
+    }
+  }, [streams, streamFilter]);
+
+  const displayedStreams = useMemo(
+    () => filteredStreams.slice(0, visibleCount),
+    [filteredStreams, visibleCount],
+  );
+
+  const onlyTorrents = useMemo(() => {
+    const list = streams?.streams ?? [];
+    return list.length > 0 && !firstPlayable && list.some((s) => s.kind === 'torrent');
+  }, [streams, firstPlayable]);
+
+  const copyMagnet = useCallback(async (key: string, magnetUrl: string) => {
+    try {
+      await navigator.clipboard.writeText(magnetUrl);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } catch {
+      /* clipboard blocked */
+    }
+  }, []);
 
   const libraryItem = meta
     ? {
@@ -295,8 +369,8 @@ export default function DetailScreen({
   }
 
   const inList = isInMyList(meta.id);
-  const firstPlayable = streams?.streams.find((s) => s.playable && s.url);
   const ratingValue = meta.imdbRating ?? meta.rating;
+  const noStreamsAtAll = !streamsLoading && streams !== null && streams.streams.length === 0;
 
   return (
     <main className="min-h-dvh bg-[var(--color-bg)] pb-safe">
@@ -382,14 +456,33 @@ export default function DetailScreen({
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={playFirst}
-            disabled={!firstPlayable}
-            className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--color-accent)] px-6 text-base font-semibold text-[var(--color-accent-ink)] transition active:scale-[0.98] disabled:opacity-40"
+            onClick={handlePrimaryPlay}
+            disabled={streamsLoading || noStreamsAtAll}
+            className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--color-accent)] px-6 text-base font-semibold text-[var(--color-accent-ink)] transition active:scale-[0.98] disabled:opacity-50"
           >
-            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-            {resumeProgress && resumeProgress.position > 0
-              ? `Resume · ${formatTime(resumeProgress.duration - resumeProgress.position)}`
-              : 'Play'}
+            {streamsLoading ? (
+              <>
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                Loading streams…
+              </>
+            ) : firstPlayable ? (
+              <>
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                {resumeProgress && resumeProgress.position > 0
+                  ? `Resume · ${formatTime(resumeProgress.duration - resumeProgress.position)}`
+                  : 'Play'}
+              </>
+            ) : onlyTorrents ? (
+              <>
+                <Magnet className="h-4 w-4" aria-hidden="true" />
+                View {streams?.streams.length ?? ''} Torrent Sources
+              </>
+            ) : (
+              <>
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                No Streams
+              </>
+            )}
           </button>
           {libraryItem && (
             <button
@@ -553,7 +646,11 @@ export default function DetailScreen({
         )}
 
         {/* Streams */}
-        <section className="mt-8" aria-labelledby="streams-heading">
+        <section
+          ref={streamsSectionRef}
+          className="mt-8 scroll-mt-6"
+          aria-labelledby="streams-heading"
+        >
           <h2 id="streams-heading" className="text-lg font-semibold text-[var(--color-text)]">
             Streams
             {streams ? ` · ${streams.streams.length}` : ''}
@@ -579,96 +676,213 @@ export default function DetailScreen({
             </p>
           )}
 
+          {/* Single sleek banner when only P2P torrent streams are available */}
+          {!streamsLoading && onlyTorrents && (
+            <div
+              className={`mt-3 rounded-2xl border bg-[var(--color-surface)] p-4 transition-all duration-300 ${
+                streamsHighlighted
+                  ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/30'
+                  : 'border-[var(--color-line)]'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-[var(--color-text)]">
+                    Direct browser playback requires HTTP or debrid streams
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--color-dim)]">
+                    Browsers cannot stream raw P2P torrents directly. Connect a local Stremio
+                    Streaming Server in Settings, use a debrid-configured addon, or open a magnet
+                    link below in your torrent client.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings')}
+                    className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3.5 text-xs font-semibold text-[var(--color-text)] ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
+                  >
+                    <Server className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                    Configure Streaming Server
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Quality filter chips */}
+          {!streamsLoading && streams && streams.streams.length > 0 && (
+            <div
+              className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1"
+              role="tablist"
+              aria-label="Filter streams"
+            >
+              {(
+                [
+                  ['all', 'All'],
+                  ['playable', 'Playable'],
+                  ['4k', '4K'],
+                  ['1080p', '1080p'],
+                  ['720p', '720p'],
+                ] as Array<[StreamFilter, string]>
+              ).map(([value, label]) => {
+                const active = streamFilter === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setStreamFilter(value);
+                      setVisibleCount(PAGE_SIZE);
+                    }}
+                    className={`inline-flex min-h-[34px] shrink-0 items-center rounded-full border px-3.5 text-xs font-medium transition ${
+                      active
+                        ? 'border-transparent bg-[var(--color-accent)] text-[var(--color-accent-ink)]'
+                        : 'border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-dim)] hover:text-[var(--color-text)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!streamsLoading && streams && streams.streams.length > 0 && filteredStreams.length === 0 && (
+            <p className="mt-4 text-sm text-[var(--color-dim)]">
+              No streams match this filter. Try switching back to All.
+            </p>
+          )}
+
           <ul className="mt-3 space-y-2.5">
-            {streams?.streams.map((stream, index) => {
-              const primaryLabel =
-                stream.title ?? stream.behaviorHints?.filename ?? stream.name ?? 'Stream';
-              const fallbackSecondary =
-                stream.title !== undefined
-                  ? (stream.behaviorHints?.filename ?? stream.name)
-                  : undefined;
-              const secondaryLabel = stream.description ?? fallbackSecondary;
-              const row = (
-                <>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-dim)]">
-                        {stream.addonName}
-                      </span>
-                      {stream.badges.map((badge) => (
-                        <span
-                          key={badge}
-                          className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-text)]"
-                        >
-                          {badge}
-                        </span>
-                      ))}
-                      {stream.seeders !== undefined && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
-                          <Users className="h-3 w-3" aria-hidden="true" />
-                          {stream.seeders}
-                        </span>
-                      )}
-                    </span>
-                    <span className="mt-1 line-clamp-2 block text-sm font-medium text-[var(--color-text)]">
-                      {primaryLabel}
-                    </span>
-                    {secondaryLabel && secondaryLabel !== primaryLabel && (
-                      <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--color-dim)]">
-                        {secondaryLabel}
-                      </span>
-                    )}
+            {displayedStreams.map((stream, index) => {
+              const key = `${stream.addonManifestUrl ?? ''}|${index}`;
+              const primaryLabel = stream.cleanTitle;
+              const filename = stream.behaviorHints?.filename;
+              const secondaryLabel =
+                filename && filename !== primaryLabel ? filename : undefined;
+              const targetUrl = stream.playableUrl ?? stream.url;
+              const isPlayable = Boolean(stream.playable && targetUrl);
+
+              const metadataBadges = (
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-dim)]">
+                    {stream.addonName}
                   </span>
-                  {stream.kind === 'web' && stream.playable && (
-                    <Play
-                      className="h-4 w-4 shrink-0 fill-current text-[var(--color-accent)]"
-                      aria-hidden="true"
-                    />
+                  {stream.badges.map((badge) => (
+                    <span
+                      key={badge}
+                      className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-text)]"
+                    >
+                      {badge}
+                    </span>
+                  ))}
+                  {stream.fileSize && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
+                      <HardDrive className="h-3 w-3" aria-hidden="true" />
+                      {stream.fileSize}
+                    </span>
                   )}
-                </>
+                  {stream.seeders !== undefined && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
+                      <Users className="h-3 w-3" aria-hidden="true" />
+                      {stream.seeders}
+                    </span>
+                  )}
+                </span>
               );
+
+              const body = (
+                <span className="min-w-0 flex-1">
+                  {metadataBadges}
+                  <span className="mt-1 line-clamp-2 block break-words [overflow-wrap:anywhere] text-sm font-medium text-[var(--color-text)]">
+                    {primaryLabel}
+                  </span>
+                  {secondaryLabel && (
+                    <span className="mt-0.5 line-clamp-1 block break-words [overflow-wrap:anywhere] text-xs text-[var(--color-dim)]">
+                      {secondaryLabel}
+                    </span>
+                  )}
+                </span>
+              );
+
               return (
-                <li key={`${stream.addonManifestUrl ?? ''}|${index}`}>
-                  {stream.kind === 'web' && stream.playable && stream.url ? (
+                <li key={key}>
+                  {isPlayable ? (
                     <button
                       type="button"
                       onClick={() => playEnriched(stream)}
-                      className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-left transition active:scale-[0.99] active:bg-[var(--color-surface-2)]"
+                      className="flex min-h-[60px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-left transition hover:border-white/20 active:scale-[0.99] active:bg-[var(--color-surface-2)]"
                     >
-                      {row}
+                      {body}
+                      <Play
+                        className="h-4 w-4 shrink-0 fill-current text-[var(--color-accent)]"
+                        aria-hidden="true"
+                      />
                     </button>
                   ) : stream.kind === 'external' && stream.externalUrl ? (
                     <a
                       href={stream.externalUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 transition active:bg-[var(--color-surface-2)]"
+                      className="flex min-h-[60px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 transition hover:border-white/20 active:bg-[var(--color-surface-2)]"
                     >
-                      {row}
+                      {body}
                       <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--color-dim)]">
                         Open
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </span>
                     </a>
                   ) : (
-                    <div className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)]/60 px-4 py-3">
-                      <div className="flex items-center gap-3">{row}</div>
-                      <p className="mt-1.5 text-xs leading-snug text-[var(--color-dim)]">
-                        {stream.kind === 'torrent'
-                          ? "Torrent stream — browsers can't play torrents directly. Use an addon that returns direct (debrid) links, or play this in a desktop/TV app."
-                          : "This stream can't play in a browser."}
-                      </p>
+                    <div className="overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3">
+                      <div className="flex items-start gap-3">{body}</div>
+                      {stream.magnetUrl && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <a
+                            href={stream.magnetUrl}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-text)] ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
+                          >
+                            <Magnet className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                            Open magnet
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void copyMagnet(key, stream.magnetUrl!)}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-dim)] ring-1 ring-white/10 transition hover:text-[var(--color-text)] active:scale-95"
+                          >
+                            {copiedKey === key ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                Copy magnet
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </li>
               );
             })}
           </ul>
-          {streams && streams.streams.some((s) => s.kind === 'torrent') && (
-            <p className="mt-3 text-xs leading-snug text-[var(--color-dim)]">
-              Tip: addons with debrid integration return direct links above —
-              those play instantly here.
-            </p>
+
+          {filteredStreams.length > visibleCount && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+              className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 text-sm font-medium text-[var(--color-text)] transition hover:bg-[var(--color-surface-2)] active:scale-[0.99]"
+            >
+              Show more streams ({filteredStreams.length - visibleCount} remaining)
+            </button>
           )}
         </section>
 

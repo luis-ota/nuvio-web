@@ -20,8 +20,11 @@ createRoot(rootEl).render(
 // (app shell + posters cached; streams/media are never cached).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      /* Offline support is progressive enhancement; ignore failures. */
-    });
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => reg.update().catch(() => undefined))
+      .catch(() => {
+        /* Offline support is progressive enhancement; ignore failures. */
+      });
   });
 }

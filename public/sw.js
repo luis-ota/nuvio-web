@@ -2,10 +2,11 @@
    Rules (from specs/10 + 29): never cache streams, media segments,
    Range requests, or credentialed requests. Cache the app shell and
    poster images only. */
-const CACHE = 'nuvio-web-v1';
+const CACHE = 'nuvio-web-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches
       .open(CACHE)

@@ -17,6 +17,96 @@ import type {
 
 export const ADDON_TIMEOUT_MS = 8000;
 const PROXY_KEY = 'nuvio-web.v1.proxyTemplate';
+const STREAMING_SERVER_KEY = 'nuvio-web.v1.streamingServerUrl';
+
+export function getStreamingServerUrl(): string {
+  try {
+    return localStorage.getItem(STREAMING_SERVER_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStreamingServerUrl(url: string): void {
+  const cleaned = url.trim().replace(/\/+$/, '');
+  try {
+    if (!cleaned) {
+      localStorage.removeItem(STREAMING_SERVER_KEY);
+      return;
+    }
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return;
+    }
+    localStorage.setItem(STREAMING_SERVER_KEY, parsed.toString().replace(/\/+$/, ''));
+  } catch {
+    /* ignore invalid URL or unavailable storage */
+  }
+}
+
+export function resolveTorrentStreamUrl(
+  infoHash: string,
+  fileIdx?: number,
+): string | null {
+  const server = getStreamingServerUrl();
+  if (!server || !infoHash) return null;
+  const idx = typeof fileIdx === 'number' && Number.isFinite(fileIdx) ? fileIdx : 0;
+  return `${server.replace(/\/+$/, '')}/${encodeURIComponent(infoHash)}/${idx}`;
+}
+
+export function buildMagnetUrl(
+  infoHash: string,
+  name?: string,
+  sources?: string[],
+): string {
+  const params = new URLSearchParams();
+  if (name) params.set('dn', name);
+  if (Array.isArray(sources)) {
+    for (const src of sources) {
+      if (typeof src === 'string' && src.startsWith('tracker:')) {
+        params.append('tr', src.slice('tracker:'.length));
+      }
+    }
+  }
+  const query = params.toString();
+  return `magnet:?xt=urn:btih:${encodeURIComponent(infoHash)}${query ? `&${query}` : ''}`;
+}
+
+export function addonSupportsResource(
+  manifest: Manifest,
+  resource: 'catalog' | 'meta' | 'stream' | 'subtitles',
+  type?: string,
+  id?: string,
+): boolean {
+  if (!Array.isArray(manifest.resources) || manifest.resources.length === 0) {
+    return resource === 'catalog' && Array.isArray(manifest.catalogs) && manifest.catalogs.length > 0;
+  }
+  for (const entry of manifest.resources) {
+    const name = typeof entry === 'string' ? entry : entry?.name;
+    if (name !== resource) continue;
+    const types =
+      typeof entry === 'object' && entry !== null && Array.isArray(entry.types)
+        ? entry.types
+        : manifest.types;
+    if (type && Array.isArray(types) && types.length > 0 && !types.includes(type)) {
+      continue;
+    }
+    const prefixes =
+      typeof entry === 'object' && entry !== null && Array.isArray(entry.idPrefixes)
+        ? entry.idPrefixes
+        : manifest.idPrefixes;
+    if (
+      id &&
+      Array.isArray(prefixes) &&
+      prefixes.length > 0 &&
+      !prefixes.some((prefix) => id.startsWith(prefix))
+    ) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
 
 export function getProxyTemplate(): string {
   try {

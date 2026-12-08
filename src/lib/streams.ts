@@ -1,7 +1,10 @@
 import {
+  addonSupportsResource,
+  buildMagnetUrl,
   fetchStreams,
   fetchSubtitles,
   isWebPlayable,
+  resolveTorrentStreamUrl,
   streamKind,
   type StreamKind,
 } from './addon-client';
@@ -9,9 +12,10 @@ import { enabledAddons } from './addon-store';
 import { getDemoMeta, isDemoId } from './demo';
 import type { AddonSubtitle, Stream } from './types';
 
-/* Streams aggregation across installed addons (+ demo), per specs/06.
-   Torrent-only streams are surfaced but marked not playable in a
-   browser — the UI must explain this instead of failing silently. */
+/* Streams aggregation across installed addons (+ demo).
+   Only addons declaring the "stream" or "subtitles" resource are queried.
+   Torrent-only streams are enriched with magnet links and, when a local
+   Stremio Streaming Server is configured, resolved to playable HTTP URLs. */
 
 export interface EnrichedStream extends Stream {
   addonName: string;
@@ -20,6 +24,10 @@ export interface EnrichedStream extends Stream {
   playable: boolean;
   badges: string[];
   seeders?: number;
+  cleanTitle: string;
+  fileSize?: string;
+  magnetUrl?: string;
+  playableUrl?: string;
 }
 
 function streamHaystack(stream: Stream): string {
@@ -37,10 +45,53 @@ function extractSeeders(stream: Stream): number | undefined {
   if (typeof stream.seeders === 'number' && Number.isFinite(stream.seeders)) {
     return stream.seeders;
   }
+  const raw = `${stream.title ?? ''} ${stream.description ?? ''}`;
+  const emojiMatch = raw.match(/👤\s*(\d+)/);
+  if (emojiMatch) {
+    const parsed = Number(emojiMatch[1]);
+    if (Number.isFinite(parsed)) return parsed;
+  }
   const match = streamHaystack(stream).match(/seeders?\s*[:=]?\s*(\d+)/);
   if (!match) return undefined;
   const parsed = Number(match[1]);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function extractFileSize(stream: Stream): string | undefined {
+  const raw = `${stream.title ?? ''} ${stream.description ?? ''}`;
+  const sizeMatch = raw.match(/(?:💾\s*)?(\d+(?:\.\d+)?\s*(?:TB|GB|MB))\b/i);
+  if (sizeMatch) {
+    return sizeMatch[1].replace(/\s+/g, ' ').toUpperCase();
+  }
+  return undefined;
+}
+
+function cleanStreamTitle(stream: Stream): string {
+  const raw =
+    stream.title ??
+    stream.description ??
+    stream.behaviorHints?.filename ??
+    stream.name ??
+    'Stream';
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false;
+      // Drop Torrentio metadata-only lines that start with seeder/size/tracker glyphs
+      if (/^(?:👤|💾|⚙️|⚙|🔗|🌐|🎬|📺)/.test(line)) return false;
+      return true;
+    })
+    .map((line) =>
+      line
+        // Remove inline emoji/symbol glyphs while keeping readable text
+        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter(Boolean);
+
+  return lines.join(' · ') || stream.name || 'Stream';
 }
 
 export function streamBadges(stream: Stream): string[] {
@@ -63,7 +114,7 @@ export function streamBadges(stream: Stream): string[] {
   return badges;
 }
 
-function qualityScore(stream: Stream): number {
+function qualityScore(stream: Stream, playable: boolean): number {
   const haystack = streamHaystack(stream);
   let score = 0;
   if (/2160p|\b4k\b/.test(haystack)) score += 400;
@@ -73,7 +124,7 @@ function qualityScore(stream: Stream): number {
   if (/dolby\s*vision|\bdv\b/.test(haystack)) score += 40;
   if (/hdr10\+|hdr10|hdr/.test(haystack)) score += 25;
   if (/remux/.test(haystack)) score += 15;
-  if (isWebPlayable(stream)) score += 1000; // playable always outranks torrent rows
+  if (playable) score += 1000; // playable always outranks torrent rows
   return score;
 }
 
@@ -92,22 +143,45 @@ export async function aggregateStreams(
 
   const pushAll = (streams: Stream[], addonName: string, addonUrl?: string) => {
     for (const s of streams) {
+      const cleanTitle = cleanStreamTitle(s);
+      const torrentUrl = s.infoHash
+        ? resolveTorrentStreamUrl(s.infoHash, s.fileIdx)
+        : null;
+      const playableUrl = isWebPlayable(s)
+        ? s.url
+        : torrentUrl ?? undefined;
+      const playable = Boolean(playableUrl);
+      const magnetUrl = s.infoHash
+        ? buildMagnetUrl(
+            s.infoHash,
+            cleanTitle,
+            Array.isArray(s.sources) ? (s.sources as string[]) : undefined,
+          )
+        : undefined;
+
       enriched.push({
         ...s,
+        url: s.url ?? playableUrl,
         addonName,
         addonManifestUrl: addonUrl,
         kind: streamKind(s),
-        playable: isWebPlayable(s),
+        playable,
         badges: streamBadges(s),
         seeders: extractSeeders(s),
+        cleanTitle,
+        fileSize: extractFileSize(s),
+        magnetUrl,
+        playableUrl,
       });
     }
   };
 
-  if (demoStreams) pushAll(demoStreams, 'DEMO Samples');
+  if (demoStreams) pushAll(demoStreams, 'Sample Streams');
 
   if (!isDemoId(id)) {
-    const addons = enabledAddons();
+    const addons = enabledAddons().filter((a) =>
+      addonSupportsResource(a.manifest, 'stream', type, id),
+    );
     const results = await Promise.allSettled(
       addons.map((a) => fetchStreams(a.manifestUrl, type, id)),
     );
@@ -122,10 +196,12 @@ export async function aggregateStreams(
   } else if (!demoStreams) {
     // Demo meta-level streams (movies)
     const meta = getDemoMeta(id);
-    if (meta?.streams) pushAll(meta.streams, 'DEMO Samples');
+    if (meta?.streams) pushAll(meta.streams, 'Sample Streams');
   }
 
-  enriched.sort((a, b) => qualityScore(b) - qualityScore(a));
+  enriched.sort(
+    (a, b) => qualityScore(b, b.playable) - qualityScore(a, a.playable),
+  );
   return { streams: enriched, errors };
 }
 
@@ -134,7 +210,9 @@ export async function aggregateSubtitles(
   id: string,
 ): Promise<AddonSubtitle[]> {
   if (isDemoId(id)) return [];
-  const addons = enabledAddons();
+  const addons = enabledAddons().filter((a) =>
+    addonSupportsResource(a.manifest, 'subtitles', type, id),
+  );
   const results = await Promise.allSettled(
     addons.map((a) => fetchSubtitles(a.manifestUrl, type, id)),
   );

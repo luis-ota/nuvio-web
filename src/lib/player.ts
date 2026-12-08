@@ -97,6 +97,7 @@ export function attachPlayer(
     opts.onLevels?.([]);
     opts.onAudioTracks?.([]);
     video.src = src;
+    video.load();
   } else if (src.includes('.m3u8')) {
     // Lazy chunk: hls.js (~100 KB gzip) loads only when a non-Safari
     // browser actually plays an HLS stream.
@@ -143,6 +144,7 @@ export function attachPlayer(
     opts.onLevels?.([]);
     opts.onAudioTracks?.([]);
     video.src = src;
+    video.load();
   }
 
   return {
@@ -166,5 +168,18 @@ export function attachPlayer(
       video.removeAttribute('src');
       video.load();
     },
+  };
+}
+
+export function buildExternalPlayerUrls(url: string): {
+  outplayer: string;
+  infuse: string;
+  vlc: string;
+} {
+  const encoded = encodeURIComponent(url);
+  return {
+    outplayer: `outplayer://${url}`,
+    infuse: `infuse://x-callback-url/play?url=${encoded}`,
+    vlc: `vlc-x-callback://x-callback-url/stream?url=${encoded}`,
   };
 }
