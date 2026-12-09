@@ -47,6 +47,32 @@ function formatVideoError(video: HTMLVideoElement): string {
   return 'Playback failed. The stream may be offline or blocked — try another source.';
 }
 
+interface NetworkInformationLike {
+  effectiveType?: string;
+  saveData?: boolean;
+}
+
+// Initial ABR bandwidth guess (bits/s) used to pick the first rendition.
+// Chromium exposes effectiveType; Safari/Firefox fall back to a mid-tier
+// guess. ABR replaces this with real measurements after the first fragment.
+function initialBandwidthEstimateBps(): number {
+  const connection = (navigator as unknown as { connection?: NetworkInformationLike }).connection;
+  if (connection?.saveData) {
+    return 1_000_000;
+  }
+  switch (connection?.effectiveType) {
+    case 'slow-2g':
+    case '2g':
+      return 400_000;
+    case '3g':
+      return 1_500_000;
+    case '4g':
+      return 6_000_000;
+    default:
+      return 3_000_000;
+  }
+}
+
 export function attachPlayer(
   video: HTMLVideoElement,
   src: string,
@@ -109,7 +135,44 @@ export function attachPlayer(
           fail('HLS playback is not supported in this browser.');
           return;
         }
-        hls = new Hls({ enableWorker: true });
+        // VOD tuning: start at a sane rendition instead of hls.js's
+        // lowest-level bandwidth-test fragment, and fail over fast on
+        // dead sources (PlayerScreen swaps to a backup URL on fatal error).
+        const bandwidthEstimate = initialBandwidthEstimateBps();
+        hls = new Hls({
+          enableWorker: true,
+          // VOD only: LL-HLS part loading and live sync stay off.
+          lowLatencyMode: false,
+          // Skip the level-0 bitrate-test fragment; ABR picks the first
+          // level from the estimate below instead of ramping up from 144p.
+          testBandwidth: false,
+          abrEwmaDefaultEstimate: bandwidthEstimate,
+          abrEwmaDefaultEstimateMax: bandwidthEstimate,
+          manifestLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 8_000,
+              maxLoadTimeMs: 10_000,
+              timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+              errorRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 2_000 },
+            },
+          },
+          playlistLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 8_000,
+              maxLoadTimeMs: 15_000,
+              timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+              errorRetry: { maxNumRetry: 2, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+            },
+          },
+          fragLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 10_000,
+              maxLoadTimeMs: 60_000,
+              timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+              errorRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+            },
+          },
+        });
         hls.loadSource(src);
         hls.attachMedia(video);
 

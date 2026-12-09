@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -32,6 +32,7 @@ import {
   removeProgress,
   toggleList,
   useLibrary,
+  type ProgressEntry,
 } from '../lib/library-store';
 import { navigate, playStream, type NextEpisodeRef } from '../lib/nav';
 import {
@@ -48,6 +49,7 @@ import type { Meta, VideoEpisode } from '../lib/types';
 
 type StreamFilter = 'all' | 'playable' | '4k' | '1080p' | '720p';
 const PAGE_SIZE = 25;
+const EPISODE_PAGE_SIZE = 25;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '';
@@ -76,20 +78,304 @@ async function loadMeta(type: string, id: string): Promise<Meta> {
   const addons = enabledAddons().filter((a) =>
     addonSupportsResource(a.manifest, 'meta', type, id),
   );
-  const errors: string[] = [];
-  for (const addon of addons) {
-    try {
-      return await fetchMeta(addon.manifestUrl, type, id);
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : 'Request failed.');
-    }
+  if (addons.length === 0) {
+    throw new Error('No metadata addon is installed for this title.');
   }
-  throw new Error(
-    addons.length === 0
-      ? 'No metadata addon is installed for this title.'
-      : `No installed addon returned details for this title. ${errors[0] ?? ''}`,
-  );
+  // First success wins: racing the addons bounds the wait at one addon
+  // timeout, instead of N sequential timeouts behind the first dead addon.
+  // Losers keep running to their own timeout in the background (the client
+  // dedupes/caches them), which is cheaper than blocking first paint.
+  // (Manual race: the tsconfig lib predates Promise.any/AggregateError.)
+  return new Promise<Meta>((resolve, reject) => {
+    let remaining = addons.length;
+    const errors: string[] = new Array<string>(addons.length);
+    addons.forEach((addon, i) => {
+      fetchMeta(addon.manifestUrl, type, id).then(resolve, (err: unknown) => {
+        errors[i] = err instanceof Error ? err.message : 'Request failed.';
+        remaining -= 1;
+        if (remaining === 0) {
+          reject(
+            new Error(`No installed addon returned details for this title. ${errors[0] ?? ''}`),
+          );
+        }
+      });
+    });
+  });
 }
+
+/* In-flight request dedupe: StrictMode double-effects (and rapid
+   unmount/remount while a request is pending) join the same promise
+   instead of firing a duplicate addon fetch. Entries are dropped as
+   soon as the request settles, so this never serves stale data: a later
+   remount, retry, or streaming-server change always refetches. The
+   streams key includes the server epoch so a torrent-enrichment result
+   computed before a streaming server became ready is never reused. */
+const inflightMeta = new Map<string, Promise<Meta>>();
+
+function loadMetaDeduped(type: string, id: string, reloadKey: number): Promise<Meta> {
+  const key = `${type}|${id}|${reloadKey}`;
+  const existing = inflightMeta.get(key);
+  if (existing) return existing;
+  const promise = loadMeta(type, id);
+  inflightMeta.set(key, promise);
+  const cleanup = () => {
+    if (inflightMeta.get(key) === promise) inflightMeta.delete(key);
+  };
+  void promise.then(cleanup, cleanup);
+  return promise;
+}
+
+const inflightStreams = new Map<string, Promise<AggregateResult>>();
+
+function loadStreamsDeduped(
+  type: string,
+  streamId: string,
+  demoStreams: Meta['streams'] | VideoEpisode['streams'],
+  serverEpoch: number,
+): Promise<AggregateResult> {
+  const key = `${serverEpoch}|${type}|${streamId}`;
+  const existing = inflightStreams.get(key);
+  if (existing) return existing;
+  const promise = aggregateStreams(type, streamId, demoStreams);
+  inflightStreams.set(key, promise);
+  const cleanup = () => {
+    if (inflightStreams.get(key) === promise) inflightStreams.delete(key);
+  };
+  void promise.then(cleanup, cleanup);
+  return promise;
+}
+
+/* Isolated Unkernel start button: it is the only part of this screen that
+   needs VM status, so the external-store subscription lives here. Boot
+   logs and download-progress ticks in the store then re-render just this
+   button instead of the whole Detail screen (streams, episodes, cast).
+   The parent still learns about a ready server via
+   subscribeStreamingServers, which is what flips torrent streams to
+   playable and re-enables the primary Play button. */
+const UnkernelStartButton = memo(function UnkernelStartButton() {
+  const unkernel = useUnkernelState();
+  const busy = unkernel.status === 'booting' || unkernel.status === 'installing';
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => void startUnkernelServer().catch(() => undefined)}
+      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-3.5 text-xs font-semibold text-[var(--color-accent-ink)] transition active:scale-95 disabled:opacity-60"
+    >
+      {busy ? (
+        <>
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          {unkernel.status === 'booting' ? 'Booting VM...' : 'Installing...'}
+        </>
+      ) : (
+        <>
+          <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+          Start In-Browser VM
+        </>
+      )}
+    </button>
+  );
+});
+
+const EpisodeRow = memo(function EpisodeRow({
+  episode,
+  active,
+  progress,
+  onSelectEpisode,
+}: {
+  episode: VideoEpisode;
+  active: boolean;
+  progress: ProgressEntry | undefined;
+  onSelectEpisode: (videoId: string) => void;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelectEpisode(episode.id)}
+        aria-pressed={active}
+        className={`flex w-full items-start gap-3 rounded-xl px-2 py-3 text-left transition ${
+          active ? 'bg-[var(--color-surface)]' : ''
+        }`}
+      >
+        <span className="relative mt-0.5 h-[63px] w-[112px] shrink-0 overflow-hidden rounded-lg bg-[var(--color-surface-2)]">
+          {episode.thumbnail && (
+            <img
+              src={episode.thumbnail}
+              alt=""
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          )}
+          {progress && progress.duration > 0 && (
+            <span className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
+              <span
+                className="block h-full bg-[var(--color-accent)]"
+                style={{
+                  width: `${Math.min(100, (progress.position / progress.duration) * 100)}%`,
+                }}
+              />
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-[var(--color-text)]">
+            {episode.episode}. {episode.title ?? `Episode ${episode.episode ?? ''}`}
+          </span>
+          {episode.overview && (
+            <span className="mt-1 line-clamp-2 block text-xs leading-snug text-[var(--color-dim)]">
+              {episode.overview}
+            </span>
+          )}
+        </span>
+        {active && (
+          <CheckCircle2
+            className="ml-auto mt-1 h-5 w-5 shrink-0 text-[var(--color-accent)]"
+            aria-label="Selected"
+          />
+        )}
+      </button>
+    </li>
+  );
+});
+
+/* Memoized so unrelated Detail re-renders (copy feedback, streams
+   highlight timeout, overview toggle, library mutations) do not rebuild
+   every visible stream row. Props are stable across those renders: the
+   stream object comes from the aggregate result, onPlay/onCopyMagnet are
+   useCallback-stable, and isCopied is a boolean that only flips for the
+   one copied row. The break-words/[overflow-wrap:anywhere] classes on
+   unspaced release filenames are load-bearing (no horizontal overflow). */
+const StreamRow = memo(function StreamRow({
+  stream,
+  rowKey,
+  isCopied,
+  onPlay,
+  onCopyMagnet,
+}: {
+  stream: EnrichedStream;
+  rowKey: string;
+  isCopied: boolean;
+  onPlay: (stream: EnrichedStream) => void;
+  onCopyMagnet: (key: string, magnetUrl: string) => void;
+}) {
+  const primaryLabel = stream.cleanTitle;
+  const filename = stream.behaviorHints?.filename;
+  const secondaryLabel = filename && filename !== primaryLabel ? filename : undefined;
+  const targetUrl = stream.playableUrl ?? stream.url;
+  const isPlayable = Boolean(stream.playable && targetUrl);
+
+  const body = (
+    <span className="min-w-0 flex-1">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-dim)]">
+          {stream.addonName}
+        </span>
+        {stream.badges.map((badge) => (
+          <span
+            key={badge}
+            className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-text)]"
+          >
+            {badge}
+          </span>
+        ))}
+        {stream.fileSize && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
+            <HardDrive className="h-3 w-3" aria-hidden="true" />
+            {stream.fileSize}
+          </span>
+        )}
+        {stream.seeders !== undefined && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
+            <Users className="h-3 w-3" aria-hidden="true" />
+            {stream.seeders}
+          </span>
+        )}
+      </span>
+      <span className="mt-1 line-clamp-2 block break-words [overflow-wrap:anywhere] text-sm font-medium text-[var(--color-text)]">
+        {primaryLabel}
+      </span>
+      {secondaryLabel && (
+        <span className="mt-0.5 line-clamp-1 block break-words [overflow-wrap:anywhere] text-xs text-[var(--color-dim)]">
+          {secondaryLabel}
+        </span>
+      )}
+    </span>
+  );
+
+  if (isPlayable) {
+    return (
+      <li>
+        <button
+          type="button"
+          onClick={() => onPlay(stream)}
+          className="flex min-h-[60px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-left transition hover:border-white/20 active:scale-[0.99] active:bg-[var(--color-surface-2)]"
+        >
+          {body}
+          <Play
+            className="h-4 w-4 shrink-0 fill-current text-[var(--color-accent)]"
+            aria-hidden="true"
+          />
+        </button>
+      </li>
+    );
+  }
+
+  if (stream.kind === 'external' && stream.externalUrl) {
+    return (
+      <li>
+        <a
+          href={stream.externalUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="flex min-h-[60px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 transition hover:border-white/20 active:bg-[var(--color-surface-2)]"
+        >
+          {body}
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--color-dim)]">
+            Open
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        </a>
+      </li>
+    );
+  }
+
+  return (
+    <li>
+      <div className="overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3">
+        <div className="flex items-start gap-3">{body}</div>
+        {stream.magnetUrl && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <a
+              href={stream.magnetUrl}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-text)] ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
+            >
+              <Magnet className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+              Open magnet
+            </a>
+            <button
+              type="button"
+              onClick={() => onCopyMagnet(rowKey, stream.magnetUrl!)}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-dim)] ring-1 ring-white/10 transition hover:text-[var(--color-text)] active:scale-95"
+            >
+              {isCopied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy magnet
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </li>
+  );
+});
 
 export default function DetailScreen({
   type,
@@ -99,8 +385,11 @@ export default function DetailScreen({
   id: string;
 }) {
   const library = useLibrary();
-  const unkernel = useUnkernelState();
-  const unkernelSupported = isUnkernelSupported();
+  // Feature detection result is stable for the session; compute it once.
+  // Unkernel VM state is intentionally NOT subscribed here (see
+  // UnkernelStartButton) so boot-log/progress churn cannot re-render
+  // the whole screen.
+  const unkernelSupported = useMemo(() => isUnkernelSupported(), []);
   const [serverEpoch, setServerEpoch] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -113,12 +402,17 @@ export default function DetailScreen({
   const [streamsLoading, setStreamsLoading] = useState(false);
   const [streamFilter, setStreamFilter] = useState<StreamFilter>('all');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [episodeVisibleCount, setEpisodeVisibleCount] = useState(EPISODE_PAGE_SIZE);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [streamsHighlighted, setStreamsHighlighted] = useState(false);
 
   const streamsSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => subscribeStreamingServers(() => setServerEpoch((e) => e + 1)), []);
+
+  const handleSelectEpisode = useCallback((videoId: string) => {
+    setSelectedVideoId(videoId);
+  }, []);
 
   const handleBack = useCallback(() => {
     if (window.history.length > 1) {
@@ -135,7 +429,8 @@ export default function DetailScreen({
     setMeta(null);
     setSelectedVideoId(null);
     setSelectedSeason(null);
-    loadMeta(type, id)
+    setEpisodeVisibleCount(EPISODE_PAGE_SIZE);
+    loadMetaDeduped(type, id, reloadKey)
       .then((loaded) => {
         if (cancelled) return;
         setMeta(loaded);
@@ -174,15 +469,32 @@ export default function DetailScreen({
       .sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0));
   }, [meta, selectedSeason, seasons]);
 
+  // Long seasons (100+ episodes) render incrementally: only the first
+  // page of rows (and their thumbnails) mounts initially. The selected
+  // episode is always included, so an auto-resumed episode deep in the
+  // season stays visible and marked active instead of being hidden.
+  const displayedEpisodes = useMemo(() => {
+    if (visibleEpisodes.length <= episodeVisibleCount) return visibleEpisodes;
+    const selectedIndex = selectedVideoId
+      ? visibleEpisodes.findIndex((v) => v.id === selectedVideoId)
+      : -1;
+    const effectiveCount = Math.max(episodeVisibleCount, selectedIndex + 1);
+    return visibleEpisodes.slice(0, effectiveCount);
+  }, [visibleEpisodes, episodeVisibleCount, selectedVideoId]);
+
+  const sortedVideos = useMemo(() => {
+    if (!meta?.videos) return [];
+    return [...meta.videos].sort(
+      (a, b) =>
+        (a.season ?? 1) - (b.season ?? 1) || (a.episode ?? 0) - (b.episode ?? 0),
+    );
+  }, [meta]);
+
   const nextEpisode = useCallback(
     (currentId: string): NextEpisodeRef | undefined => {
       if (!meta?.videos) return undefined;
-      const sorted = [...meta.videos].sort(
-        (a, b) =>
-          (a.season ?? 1) - (b.season ?? 1) || (a.episode ?? 0) - (b.episode ?? 0),
-      );
-      const index = sorted.findIndex((v) => v.id === currentId);
-      const next = index >= 0 ? sorted[index + 1] : undefined;
+      const index = sortedVideos.findIndex((v) => v.id === currentId);
+      const next = index >= 0 ? sortedVideos[index + 1] : undefined;
       if (!next) return undefined;
       return {
         videoId: next.id,
@@ -193,7 +505,7 @@ export default function DetailScreen({
         episode: next.episode,
       };
     },
-    [meta],
+    [meta, sortedVideos],
   );
 
   // Streams for the current selection (movie, or the picked episode).
@@ -206,7 +518,7 @@ export default function DetailScreen({
     setVisibleCount(PAGE_SIZE);
     const streamId = selectedVideo ? selectedVideo.id : meta.id;
     const demoStreams = selectedVideo ? selectedVideo.streams : meta.streams;
-    aggregateStreams(meta.type, streamId, demoStreams)
+    loadStreamsDeduped(meta.type, streamId, demoStreams, serverEpoch)
       .then((result) => {
         if (!cancelled) {
           setStreams(result);
@@ -278,21 +590,29 @@ export default function DetailScreen({
     }
   }, [streamsLoading, firstPlayable, playEnriched, streams, scrollToStreams]);
 
-  const filteredStreams = useMemo(() => {
-    const list = streams?.streams ?? [];
-    switch (streamFilter) {
-      case 'playable':
-        return list.filter((s) => s.playable);
-      case '4k':
-        return list.filter((s) => s.badges.includes('4K'));
-      case '1080p':
-        return list.filter((s) => s.badges.includes('1080p'));
-      case '720p':
-        return list.filter((s) => s.badges.includes('720p'));
-      default:
-        return list;
+  // Single pass over the (already quality-sorted) stream list when a new
+  // aggregate result arrives; quality-chip switches then only swap array
+  // references instead of re-scanning all streams on every tap. Bucket
+  // predicates and order match the previous per-filter scans exactly.
+  const streamBuckets = useMemo(() => {
+    const all = streams?.streams ?? [];
+    const buckets: Record<StreamFilter, EnrichedStream[]> = {
+      all,
+      playable: [],
+      '4k': [],
+      '1080p': [],
+      '720p': [],
+    };
+    for (const s of all) {
+      if (s.playable) buckets.playable.push(s);
+      if (s.badges.includes('4K')) buckets['4k'].push(s);
+      if (s.badges.includes('1080p')) buckets['1080p'].push(s);
+      if (s.badges.includes('720p')) buckets['720p'].push(s);
     }
-  }, [streams, streamFilter]);
+    return buckets;
+  }, [streams]);
+
+  const filteredStreams = streamBuckets[streamFilter];
 
   const displayedStreams = useMemo(
     () => filteredStreams.slice(0, visibleCount),
@@ -584,6 +904,7 @@ export default function DetailScreen({
                         aria-selected={isSelected}
                         onClick={() => {
                           setSelectedSeason(season);
+                          setEpisodeVisibleCount(EPISODE_PAGE_SIZE);
                           const first = meta.videos?.find((v) => (v.season ?? 1) === season);
                           if (first) setSelectedVideoId(first.id);
                         }}
@@ -601,60 +922,28 @@ export default function DetailScreen({
               )}
             </div>
             <ul className="mt-3 divide-y divide-[var(--color-line)]">
-              {visibleEpisodes.map((episode) => {
-                const progress = getProgress(episode.id);
-                const active = episode.id === selectedVideoId;
-                return (
-                  <li key={episode.id}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedVideoId(episode.id)}
-                      aria-pressed={active}
-                      className={`flex w-full items-start gap-3 rounded-xl px-2 py-3 text-left transition ${
-                        active ? 'bg-[var(--color-surface)]' : ''
-                      }`}
-                    >
-                      <span className="relative mt-0.5 h-[63px] w-[112px] shrink-0 overflow-hidden rounded-lg bg-[var(--color-surface-2)]">
-                        {episode.thumbnail && (
-                          <img
-                            src={episode.thumbnail}
-                            alt=""
-                            loading="lazy"
-                            className="h-full w-full object-cover"
-                          />
-                        )}
-                        {progress && progress.duration > 0 && (
-                          <span className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
-                            <span
-                              className="block h-full bg-[var(--color-accent)]"
-                              style={{
-                                width: `${Math.min(100, (progress.position / progress.duration) * 100)}%`,
-                              }}
-                            />
-                          </span>
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium text-[var(--color-text)]">
-                          {episode.episode}. {episode.title ?? `Episode ${episode.episode ?? ''}`}
-                        </span>
-                        {episode.overview && (
-                          <span className="mt-1 line-clamp-2 block text-xs leading-snug text-[var(--color-dim)]">
-                            {episode.overview}
-                          </span>
-                        )}
-                      </span>
-                      {active && (
-                        <CheckCircle2
-                          className="ml-auto mt-1 h-5 w-5 shrink-0 text-[var(--color-accent)]"
-                          aria-label="Selected"
-                        />
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
+              {displayedEpisodes.map((episode) => (
+                <EpisodeRow
+                  key={episode.id}
+                  episode={episode}
+                  active={episode.id === selectedVideoId}
+                  progress={getProgress(episode.id)}
+                  onSelectEpisode={handleSelectEpisode}
+                />
+              ))}
             </ul>
+            {visibleEpisodes.length > displayedEpisodes.length && (
+              <button
+                type="button"
+                onClick={() =>
+                  setEpisodeVisibleCount(displayedEpisodes.length + EPISODE_PAGE_SIZE)
+                }
+                className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 text-sm font-medium text-[var(--color-text)] transition hover:bg-[var(--color-surface-2)] active:scale-[0.99]"
+              >
+                Show more episodes ({visibleEpisodes.length - displayedEpisodes.length}{' '}
+                remaining)
+              </button>
+            )}
             <p className="mt-2 text-xs text-[var(--color-dim)]">
               Pick an episode, then choose a stream below.
             </p>
@@ -716,28 +1005,7 @@ export default function DetailScreen({
                     link below in your torrent client.
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {unkernelSupported && (
-                      <button
-                        type="button"
-                        disabled={
-                          unkernel.status === 'booting' || unkernel.status === 'installing'
-                        }
-                        onClick={() => void startUnkernelServer().catch(() => undefined)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-3.5 text-xs font-semibold text-[var(--color-accent-ink)] transition active:scale-95 disabled:opacity-60"
-                      >
-                        {unkernel.status === 'booting' || unkernel.status === 'installing' ? (
-                          <>
-                            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                            {unkernel.status === 'booting' ? 'Booting VM...' : 'Installing...'}
-                          </>
-                        ) : (
-                          <>
-                            <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-                            Start In-Browser VM
-                          </>
-                        )}
-                      </button>
-                    )}
+                    {unkernelSupported && <UnkernelStartButton />}
                     <button
                       type="button"
                       onClick={() => navigate('/settings')}
@@ -800,117 +1068,16 @@ export default function DetailScreen({
 
           <ul className="mt-3 space-y-2.5">
             {displayedStreams.map((stream, index) => {
-              const key = `${stream.addonManifestUrl ?? ''}|${index}`;
-              const primaryLabel = stream.cleanTitle;
-              const filename = stream.behaviorHints?.filename;
-              const secondaryLabel =
-                filename && filename !== primaryLabel ? filename : undefined;
-              const targetUrl = stream.playableUrl ?? stream.url;
-              const isPlayable = Boolean(stream.playable && targetUrl);
-
-              const metadataBadges = (
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-dim)]">
-                    {stream.addonName}
-                  </span>
-                  {stream.badges.map((badge) => (
-                    <span
-                      key={badge}
-                      className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-text)]"
-                    >
-                      {badge}
-                    </span>
-                  ))}
-                  {stream.fileSize && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
-                      <HardDrive className="h-3 w-3" aria-hidden="true" />
-                      {stream.fileSize}
-                    </span>
-                  )}
-                  {stream.seeders !== undefined && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-dim)]">
-                      <Users className="h-3 w-3" aria-hidden="true" />
-                      {stream.seeders}
-                    </span>
-                  )}
-                </span>
-              );
-
-              const body = (
-                <span className="min-w-0 flex-1">
-                  {metadataBadges}
-                  <span className="mt-1 line-clamp-2 block break-words [overflow-wrap:anywhere] text-sm font-medium text-[var(--color-text)]">
-                    {primaryLabel}
-                  </span>
-                  {secondaryLabel && (
-                    <span className="mt-0.5 line-clamp-1 block break-words [overflow-wrap:anywhere] text-xs text-[var(--color-dim)]">
-                      {secondaryLabel}
-                    </span>
-                  )}
-                </span>
-              );
-
+              const rowKey = `${stream.addonManifestUrl ?? ''}|${index}`;
               return (
-                <li key={key}>
-                  {isPlayable ? (
-                    <button
-                      type="button"
-                      onClick={() => playEnriched(stream)}
-                      className="flex min-h-[60px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-left transition hover:border-white/20 active:scale-[0.99] active:bg-[var(--color-surface-2)]"
-                    >
-                      {body}
-                      <Play
-                        className="h-4 w-4 shrink-0 fill-current text-[var(--color-accent)]"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ) : stream.kind === 'external' && stream.externalUrl ? (
-                    <a
-                      href={stream.externalUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex min-h-[60px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 transition hover:border-white/20 active:bg-[var(--color-surface-2)]"
-                    >
-                      {body}
-                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--color-dim)]">
-                        Open
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </span>
-                    </a>
-                  ) : (
-                    <div className="overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3">
-                      <div className="flex items-start gap-3">{body}</div>
-                      {stream.magnetUrl && (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <a
-                            href={stream.magnetUrl}
-                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-text)] ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
-                          >
-                            <Magnet className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
-                            Open magnet
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => void copyMagnet(key, stream.magnetUrl!)}
-                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-dim)] ring-1 ring-white/10 transition hover:text-[var(--color-text)] active:scale-95"
-                          >
-                            {copiedKey === key ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                                Copied
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                Copy magnet
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </li>
+                <StreamRow
+                  key={rowKey}
+                  stream={stream}
+                  rowKey={rowKey}
+                  isCopied={copiedKey === rowKey}
+                  onPlay={playEnriched}
+                  onCopyMagnet={copyMagnet}
+                />
               );
             })}
           </ul>

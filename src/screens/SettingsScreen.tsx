@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -64,6 +64,7 @@ import {
   setAmoledMode,
   useThemeSettings,
 } from '../lib/theme-store';
+import type { InstalledAddon } from '../lib/types';
 import {
   getWispUrl,
   isUnkernelSupported,
@@ -71,6 +72,7 @@ import {
   startUnkernelServer,
   stopUnkernelServer,
   useUnkernelState,
+  type UnkernelStatus,
 } from '../lib/unkernel-server';
 
 const ADDON_PRESETS = [
@@ -81,6 +83,12 @@ const ADDON_PRESETS = [
 ] as const;
 const LOCAL_STREMIO_HTTPS_URL = 'https://local.strem.io:12470';
 const LOCAL_STREMIO_HTTP_URL = 'http://127.0.0.1:11470';
+const CARD_CLASS =
+  'rounded-3xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4 sm:p-5';
+const INPUT_CLASS =
+  'min-h-[48px] w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-sm text-[var(--color-text)] placeholder:text-[var(--color-dim)] focus:border-[var(--color-accent)] focus:outline-none';
+const MAX_VISIBLE_LOG_LINES = 100;
+const LOG_FLUSH_MS = 250;
 
 function maskUrl(url: string): string {
   try {
@@ -98,30 +106,433 @@ function resourceNames(manifest: { resources?: unknown }): string[] {
   );
 }
 
-export default function SettingsScreen() {
-  const addons = useAddons();
-  const theme = useThemeSettings();
-  const sync = useNuvioSyncState();
-  const unkernel = useUnkernelState();
-  const unkernelSupported = isUnkernelSupported();
+const VmStageText = memo(function VmStageText({ stage }: { stage: string }) {
+  if (!stage) return null;
+  return <p className="text-xs font-medium text-[var(--color-text)]">{stage}</p>;
+});
+
+const VmControls = memo(function VmControls({
+  status,
+  serverUrl,
+  onMessage,
+}: {
+  status: UnkernelStatus;
+  serverUrl: string | null;
+  onMessage: (msg: string) => void;
+}) {
   const [wispInput, setWispInput] = useState(() => getWispUrl());
   const [vmProbe, setVmProbe] = useState<{ ok: boolean; latencyMs: number } | null>(null);
   const [vmProbing, setVmProbing] = useState(false);
-  const logsPreRef = useRef<HTMLPreElement | null>(null);
+
+  return (
+    <>
+    <div className="flex flex-wrap items-center gap-2">
+      {status === 'running' ||
+      status === 'booting' ||
+      status === 'installing' ? (
+        <button
+          type="button"
+          onClick={() => {
+            setVmProbe(null);
+            void stopUnkernelServer();
+          }}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-semibold text-[var(--color-text)]"
+        >
+          {status === 'booting' || status === 'installing' ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+          )}
+          Stop VM
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setVmProbe(null);
+            void startUnkernelServer().catch(() => undefined);
+          }}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
+        >
+          <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+          Start VM
+        </button>
+      )}
+
+      {serverUrl && (
+        <button
+          type="button"
+          disabled={vmProbing}
+          onClick={() => {
+            const target = serverUrl;
+            if (!target) return;
+            setVmProbing(true);
+            void probeStreamingServer(target)
+              .then((res) => setVmProbe(res))
+              .finally(() => setVmProbing(false));
+          }}
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)] disabled:opacity-40"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${vmProbing ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          Test VM endpoint
+        </button>
+      )}
+
+      {vmProbe && (
+        <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-dim)]">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              vmProbe.ok ? 'bg-emerald-400' : 'bg-red-400'
+            }`}
+            aria-hidden="true"
+          />
+          {vmProbe.ok ? `200 OK (${vmProbe.latencyMs} ms)` : 'Offline'}
+        </span>
+      )}
+    </div>
+
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      <label className="min-w-0 flex-1">
+        <span className="mb-1 block text-xs text-[var(--color-dim)]">
+          Wisp Proxy URL (wss://)
+        </span>
+        <input
+          value={wispInput}
+          onChange={(e) => setWispInput(e.target.value)}
+          type="url"
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="wss://anura.pro/"
+          className={INPUT_CLASS}
+        />
+      </label>
+      <button
+        type="button"
+        onClick={() => {
+          setWispUrl(wispInput);
+          setWispInput(getWispUrl());
+          onMessage('Wisp proxy URL saved.');
+        }}
+        className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-semibold text-[var(--color-text)]"
+      >
+        Save Wisp
+      </button>
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-xs text-[var(--color-dim)]">Presets:</span>
+      {(
+        [
+          ['Anura', 'wss://anura.pro/'],
+          ['Mercury', 'wss://wisp.mercurywork.shop/'],
+          ['Unkernel (localhost)', 'wss://wisp.unkernel.dev:6680/'],
+        ] as const
+      ).map(([label, url]) => (
+        <button
+          key={url}
+          type="button"
+          onClick={() => {
+            setWispUrl(url);
+            setWispInput(url);
+            onMessage(`Wisp preset selected: ${label}`);
+          }}
+          className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-text)]"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+    </>
+  );
+});
+
+const LogPre = memo(function LogPre({ lines }: { lines: string[] }) {
+  const text = useMemo(() => lines.join('\n'), [lines]);
+  const preRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
-    if (logsPreRef.current) {
-      logsPreRef.current.scrollTop = logsPreRef.current.scrollHeight;
+    const el = preRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
     }
-  }, [unkernel.logs.length]);
+  }, [text]);
 
-  const [manifestInput, setManifestInput] = useState('');
-  const [installBusy, setInstallBusy] = useState(false);
-  const [refreshingUrl, setRefreshingUrl] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-  const [proxyInput, setProxyInput] = useState(() => getProxyTemplate());
+  return (
+    <pre
+      ref={preRef}
+      className="mt-2 max-h-48 max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-[var(--color-line)] bg-black/60 p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
+    >
+      {text}
+    </pre>
+  );
+});
+
+function VmLogViewer({ logs, status }: { logs: string[]; status: UnkernelStatus }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [visibleLogs, setVisibleLogs] = useState<string[]>([]);
+  const pendingLogsRef = useRef(logs);
+  const flushedLogsRef = useRef<string[] | null>(null);
+  const flushTimerRef = useRef<number | null>(null);
+
+  const flushLogs = useCallback(() => {
+    flushTimerRef.current = null;
+    const latest = pendingLogsRef.current;
+    if (flushedLogsRef.current === latest) return;
+    flushedLogsRef.current = latest;
+    setVisibleLogs(latest.slice(-MAX_VISIBLE_LOG_LINES));
+  }, []);
+
+  useEffect(() => {
+    if (status === 'error') {
+      setIsOpen(true);
+    }
+  }, [status]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    pendingLogsRef.current = logs;
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    flushLogs();
+    // logs intentionally omitted: opening flushes the latest render's logs.
+  }, [isOpen, flushLogs]);
+
+  useEffect(() => {
+    pendingLogsRef.current = logs;
+    if (!isOpen) return;
+    if (flushedLogsRef.current === logs) return;
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = window.setTimeout(flushLogs, LOG_FLUSH_MS);
+  }, [logs, isOpen, flushLogs]);
+
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (logs.length === 0) return null;
+
+  return (
+    <details
+      className="mt-3"
+      open={isOpen}
+      onToggle={(e) => setIsOpen(e.currentTarget.open)}
+    >
+      <summary className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--color-dim)] hover:text-[var(--color-text)]">
+        <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+        Live boot logs ({logs.length} lines)
+      </summary>
+      {isOpen && <LogPre lines={visibleLogs} />}
+    </details>
+  );
+}
+
+const UnkernelSection = memo(function UnkernelSection({
+  onMessage,
+}: {
+  onMessage: (msg: string) => void;
+}) {
+  const unkernel = useUnkernelState();
+  const [unkernelSupported] = useState(isUnkernelSupported);
+
+  return (
+    <section className={CARD_CLASS} aria-labelledby="unkernel-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <Cpu className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+          <h2 id="unkernel-heading" className="text-base font-semibold">
+            In-Browser Streaming Server (Unkernel · Chrome)
+          </h2>
+        </div>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+            unkernel.status === 'running'
+              ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30'
+              : unkernel.status === 'error'
+                ? 'bg-red-500/15 text-red-200 ring-1 ring-red-400/30'
+                : unkernel.status === 'booting' || unkernel.status === 'installing'
+                  ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/30'
+                  : 'bg-white/10 text-[var(--color-dim)]'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              unkernel.status === 'running'
+                ? 'bg-emerald-400'
+                : unkernel.status === 'error'
+                  ? 'bg-red-400'
+                  : unkernel.status === 'booting' || unkernel.status === 'installing'
+                    ? 'animate-pulse bg-amber-300'
+                    : 'bg-[var(--color-dim)]'
+            }`}
+            aria-hidden="true"
+          />
+          {unkernel.status === 'running'
+            ? 'Running'
+            : unkernel.status === 'booting'
+              ? 'Booting'
+              : unkernel.status === 'installing'
+                ? 'Installing'
+                : unkernel.status === 'error'
+                  ? 'Error'
+                  : 'Idle'}
+        </span>
+      </div>
+
+    <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+      Boot an Alpine Linux WebAssembly VM directly in Chrome to run a local torrent
+      streaming server on{' '}
+      <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
+        127.0.0.1:11470
+      </code>
+      . Requires a Wisp WebSocket proxy for P2P TCP/UDP.
+    </p>
+
+    {!unkernelSupported ? (
+      <div className="mt-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5 text-xs text-[var(--color-dim)]">
+        Requires Chrome / Edge 137+ (WebAssembly JSPI)
+      </div>
+    ) : (
+      <div className="mt-3.5 space-y-3">
+        <VmStageText stage={unkernel.stage} />
+        <VmControls
+          status={unkernel.status}
+          serverUrl={unkernel.serverUrl}
+          onMessage={onMessage}
+        />
+      </div>
+    )}
+
+    {unkernel.error && (
+      <p
+        role="alert"
+        className="mt-3 flex items-start gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
+      >
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">{unkernel.error}</span>
+      </p>
+    )}
+
+    <VmLogViewer logs={unkernel.logs} status={unkernel.status} />
+    </section>
+  );
+});
+
+const AddonRow = memo(function AddonRow({
+  addon,
+  removing,
+  refreshing,
+  onRefresh,
+  onRemoveToggle,
+}: {
+  addon: InstalledAddon;
+  removing: boolean;
+  refreshing: boolean;
+  onRefresh: (manifestUrl: string, name: string) => void;
+  onRemoveToggle: (manifestUrl: string, removing: boolean) => void;
+}) {
+  const resources = useMemo(() => resourceNames(addon.manifest), [addon.manifest]);
+  const maskedUrl = useMemo(() => maskUrl(addon.manifestUrl), [addon.manifestUrl]);
+
+  return (
+    <li className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] p-3.5">
+      <div className="flex items-start gap-3">
+        {addon.manifest.logo ? (
+          <img
+            src={addon.manifest.logo}
+            alt=""
+            className="h-10 w-10 shrink-0 rounded-xl bg-black/50 object-contain"
+          />
+        ) : (
+          <div
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sm font-bold"
+            aria-hidden="true"
+          >
+            {addon.manifest.name.slice(0, 1)}
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{addon.manifest.name}</p>
+          <p className="truncate text-xs text-[var(--color-dim)]">
+            {maskedUrl}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {resources.map((r) => (
+              <span
+                key={r}
+                className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[var(--color-text)]"
+              >
+                {r}
+              </span>
+            ))}
+            <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-[var(--color-dim)]">
+              {addon.manifest.catalogs?.length ?? 0} catalogs
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 flex items-center gap-2.5 border-t border-[var(--color-line)] pt-3">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={addon.enabled}
+          aria-label={`Enable ${addon.manifest.name}`}
+          onClick={() => setAddonEnabled(addon.manifestUrl, !addon.enabled)}
+          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+            addon.enabled ? 'bg-[var(--color-accent)]' : 'bg-white/15'
+          }`}
+        >
+          <span
+            className={`absolute top-1 h-5 w-5 rounded-full transition-all ${
+              addon.enabled
+                ? 'left-6 bg-[var(--color-accent-ink)]'
+                : 'left-1 bg-white'
+            }`}
+          />
+        </button>
+        <span className="text-xs text-[var(--color-dim)]">
+          {addon.enabled ? 'Enabled' : 'Disabled'}
+        </span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          aria-label={`Refresh ${addon.manifest.name}`}
+          disabled={refreshing}
+          onClick={() => onRefresh(addon.manifestUrl, addon.manifest.name)}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-text)] disabled:opacity-40"
+        >
+          <RefreshCw
+            className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+        <button
+          type="button"
+          onClick={() => onRemoveToggle(addon.manifestUrl, removing)}
+          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition ${
+            removing
+              ? 'bg-red-500 text-white'
+              : 'border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-dim)] hover:text-[var(--color-text)]'
+          }`}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          {removing ? 'Confirm' : 'Remove'}
+        </button>
+      </div>
+    </li>
+  );
+});
+
+const StreamingServerSection = memo(function StreamingServerSection() {
   const [streamingServerInput, setStreamingServerInput] = useState(() => getStreamingServerUrl());
   const [fallbackInputs, setFallbackInputs] = useState<[string, string, string]>(() => {
     const saved = getStreamingServerFallbacks();
@@ -133,6 +544,347 @@ export default function SettingsScreen() {
   const [probingServers, setProbingServers] = useState(false);
   const [streamingMsg, setStreamingMsg] = useState<string | null>(null);
   const [streamingErr, setStreamingErr] = useState<string | null>(null);
+
+  return (
+    <section className={CARD_CLASS} aria-labelledby="streaming-server-heading">
+      <div className="flex items-center gap-2.5">
+        <Server className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+        <h2 id="streaming-server-heading" className="text-base font-semibold">
+          Streaming Server (Torrent Playback)
+        </h2>
+      </div>
+      <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+        Browsers cannot stream raw BitTorrent P2P directly. Configure your primary Stremio
+        Service or self-hosted server plus up to 3 automatic fallback servers.
+      </p>
+
+      <div className="mt-3.5 space-y-2.5">
+        <label className="block">
+          <span className="mb-1 block text-xs text-[var(--color-dim)]">
+            Primary Server URL
+          </span>
+          <input
+            value={streamingServerInput}
+            onChange={(e) => setStreamingServerInput(e.target.value)}
+            type="url"
+            inputMode="url"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={LOCAL_STREMIO_HTTP_URL}
+            className={INPUT_CLASS}
+          />
+        </label>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {([0, 1, 2] as const).map((idx) => (
+            <label key={idx} className="block">
+              <span className="mb-1 block text-[11px] text-[var(--color-dim)]">
+                Fallback {idx + 1}
+              </span>
+              <input
+                value={fallbackInputs[idx]}
+                onChange={(e) => {
+                  const next: [string, string, string] = [...fallbackInputs];
+                  next[idx] = e.target.value;
+                  setFallbackInputs(next);
+                }}
+                type="url"
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="https://..."
+                className={INPUT_CLASS}
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setStreamingErr(null);
+              setStreamingMsg(null);
+              const allRaw = [streamingServerInput, ...fallbackInputs];
+              for (const raw of allRaw) {
+                const trimmed = raw.trim().replace(/\/+$/, '');
+                if (!trimmed) continue;
+                try {
+                  const parsed = new URL(trimmed);
+                  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                    setStreamingErr('All server URLs must start with http:// or https://.');
+                    return;
+                  }
+                } catch {
+                  setStreamingErr(
+                    'Enter valid server URLs (for example http://127.0.0.1:11470).',
+                  );
+                  return;
+                }
+              }
+              setStreamingServerUrl(streamingServerInput);
+              setStreamingServerFallbacks(fallbackInputs);
+              const savedPrimary = getStreamingServerUrl();
+              const savedFallbacks = getStreamingServerFallbacks();
+              setStreamingServerInput(savedPrimary);
+              setFallbackInputs([
+                savedFallbacks[0] ?? '',
+                savedFallbacks[1] ?? '',
+                savedFallbacks[2] ?? '',
+              ]);
+              setStreamingMsg(
+                savedPrimary || savedFallbacks.length > 0
+                  ? 'Streaming server pool saved. Player will fail over automatically.'
+                  : 'Streaming servers cleared.',
+              );
+            }}
+            className="inline-flex min-h-[42px] items-center justify-center rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
+          >
+            Save servers
+          </button>
+
+          <button
+            type="button"
+            disabled={probingServers}
+            onClick={() => {
+              setStreamingErr(null);
+              setStreamingMsg(null);
+              const targets = [streamingServerInput, ...fallbackInputs]
+                .map((u) => u.trim().replace(/\/+$/, ''))
+                .filter(Boolean);
+              if (targets.length === 0) {
+                setStreamingErr('Enter at least one server URL to test.');
+                return;
+              }
+              setProbingServers(true);
+              void Promise.all(
+                targets.map(async (target) => {
+                  const res = await probeStreamingServer(target);
+                  return [target, res] as const;
+                }),
+              )
+                .then((entries) => {
+                  const next: Record<string, { ok: boolean; latencyMs: number }> = {};
+                  for (const [k, v] of entries) next[k] = v;
+                  setServerProbes(next);
+                })
+                .finally(() => setProbingServers(false));
+            }}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)] disabled:opacity-40"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${probingServers ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {probingServers ? 'Testing...' : 'Test servers'}
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="text-xs text-[var(--color-dim)]">Quick fill:</span>
+        <button
+          type="button"
+          onClick={() => {
+            setStreamingErr(null);
+            setStreamingServerInput(LOCAL_STREMIO_HTTPS_URL);
+            setStreamingServerUrl(LOCAL_STREMIO_HTTPS_URL);
+            setStreamingMsg('Local Stremio HTTPS saved (local.strem.io:12470).');
+          }}
+          className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 text-xs font-medium text-[var(--color-text)]"
+        >
+          Local Stremio HTTPS (12470)
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setStreamingErr(null);
+            setStreamingServerInput(LOCAL_STREMIO_HTTP_URL);
+            setStreamingServerUrl(LOCAL_STREMIO_HTTP_URL);
+            setStreamingMsg('Local Stremio HTTP saved (127.0.0.1:11470).');
+          }}
+          className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 text-xs font-medium text-[var(--color-text)]"
+        >
+          Local Stremio HTTP (11470)
+        </button>
+      </div>
+
+      {Object.keys(serverProbes).length > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {Object.entries(serverProbes).map(([url, result]) => (
+            <li
+              key={url}
+              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs"
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    result.ok ? 'bg-emerald-400' : 'bg-red-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="truncate text-[var(--color-text)]">{url}</span>
+              </span>
+              <span className="shrink-0 text-[11px] font-medium text-[var(--color-dim)]">
+                {result.ok ? `${result.latencyMs} ms` : 'Offline'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {streamingMsg && (
+        <p
+          role="status"
+          className="mt-3 flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+        >
+          <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{streamingMsg}</span>
+        </p>
+      )}
+      {streamingErr && (
+        <p
+          role="alert"
+          className="mt-3 flex items-center gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{streamingErr}</span>
+        </p>
+      )}
+    </section>
+  );
+});
+
+const ProxySection = memo(function ProxySection({
+  onMessage,
+}: {
+  onMessage: (msg: string) => void;
+}) {
+  const [proxyInput, setProxyInput] = useState(() => getProxyTemplate());
+
+  return (
+    <section className={CARD_CLASS} aria-labelledby="proxy-heading">
+      <div className="flex items-center gap-2.5">
+        <Globe className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
+        <h2 id="proxy-heading" className="text-base font-semibold">
+          CORS / DNS Proxy
+        </h2>
+      </div>
+      <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
+        Optional proxy templates (up to 3, one per line) for addons blocked by CORS or ISP
+        DNS (such as Torrentio in Brazil). Use{' '}
+        <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
+          {'{url}'}
+        </code>{' '}
+        as placeholder. Direct requests run first, then fall back through each proxy. You can
+        also enable 1.1.1.1 / Cloudflare DNS on your device.
+      </p>
+      <div className="mt-3 space-y-2.5">
+        <label className="block">
+          <span className="sr-only">CORS and DNS proxy templates</span>
+          <textarea
+            rows={3}
+            value={proxyInput}
+            onChange={(e) => setProxyInput(e.target.value)}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={'https://your-worker.workers.dev/?url={url}\n(Leave empty for direct connections)'}
+            className="w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 py-3 text-xs text-[var(--color-text)] placeholder:text-[var(--color-dim)] focus:border-[var(--color-accent)] focus:outline-none"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            setProxyTemplate(proxyInput.trim());
+            onMessage('Proxy setting saved. Reload Home to retry your addons.');
+          }}
+          className="inline-flex min-h-[44px] items-center justify-center rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
+        >
+          Save proxies
+        </button>
+      </div>
+    </section>
+  );
+});
+
+const CustomSyncServer = memo(function CustomSyncServer({
+  configUrl,
+  initialUrl,
+  initialAnonKey,
+  hasSession,
+  onSaved,
+}: {
+  configUrl: string;
+  initialUrl: string;
+  initialAnonKey: string;
+  hasSession: boolean;
+  onSaved: (msg: string) => void;
+}) {
+  const [serverUrl, setServerUrl] = useState(initialUrl);
+  const [anonKeyInput, setAnonKeyInput] = useState(initialAnonKey);
+
+  return (
+    <div className="mt-2.5 space-y-2.5 border-t border-[var(--color-line)] pt-3">
+      <p className="break-all text-xs text-[var(--color-dim)]">
+        Default: {configUrl}. Changing this signs you out.
+      </p>
+      <label className="block">
+        <span className="mb-1 block text-xs text-[var(--color-dim)]">Server URL</span>
+        <input
+          type="url"
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          value={serverUrl}
+          onChange={(e) => setServerUrl(e.target.value)}
+          className={INPUT_CLASS}
+        />
+      </label>
+      <label className="block">
+        <span className="mb-1 block text-xs text-[var(--color-dim)]">
+          Publishable (anon) key
+        </span>
+        <input
+          type="password"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          value={anonKeyInput}
+          onChange={(e) => setAnonKeyInput(e.target.value)}
+          className={INPUT_CLASS}
+        />
+      </label>
+      <button
+        type="button"
+        onClick={() => {
+          setSyncConfig(serverUrl, anonKeyInput);
+          setServerUrl(serverUrl.trim().replace(/\/$/, ''));
+          if (hasSession) void signOut();
+          onSaved('Server saved. Sign in to connect to it.');
+        }}
+        className="inline-flex min-h-[40px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)]"
+      >
+        Save server
+      </button>
+    </div>
+  );
+});
+
+export default function SettingsScreen() {
+  const addons = useAddons();
+  const theme = useThemeSettings();
+  const sync = useNuvioSyncState();
+
+  const [manifestInput, setManifestInput] = useState('');
+  const [installBusy, setInstallBusy] = useState(false);
+  const [refreshingUrl, setRefreshingUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
@@ -141,8 +893,8 @@ export default function SettingsScreen() {
   const [syncPassword, setSyncPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [authMsg, setAuthMsg] = useState<string | null>(null);
-  const [serverUrl, setServerUrl] = useState(sync.config.url);
-  const [anonKeyInput, setAnonKeyInput] = useState(sync.config.anonKey);
+  const [customSyncOpen, setCustomSyncOpen] = useState(false);
+  const [customSyncMounted, setCustomSyncMounted] = useState(false);
 
   useEffect(() => {
     if (sync.session && sync.profiles.length === 0) resumeSyncOnLoad();
@@ -183,7 +935,7 @@ export default function SettingsScreen() {
     }
   };
 
-  const refreshAddon = async (manifestUrl: string, name: string) => {
+  const refreshAddon = useCallback(async (manifestUrl: string, name: string) => {
     setError(null);
     setMessage(null);
     setRefreshingUrl(manifestUrl);
@@ -198,7 +950,18 @@ export default function SettingsScreen() {
     } finally {
       setRefreshingUrl(null);
     }
-  };
+  }, []);
+
+  const handleMessage = useCallback((msg: string) => setMessage(msg), []);
+  const handleAuthMsg = useCallback((msg: string) => setAuthMsg(msg), []);
+  const handleRemoveToggle = useCallback((manifestUrl: string, removing: boolean) => {
+    if (removing) {
+      removeAddon(manifestUrl);
+      setConfirmRemove(null);
+    } else {
+      setConfirmRemove(manifestUrl);
+    }
+  }, []);
 
   const onImportFile = async (file: File | undefined) => {
     if (!file) return;
@@ -229,10 +992,6 @@ export default function SettingsScreen() {
   const standalone = isStandalone();
   const ios = isIOS();
 
-  const cardClass =
-    'rounded-3xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4 sm:p-5';
-  const inputClass =
-    'min-h-[48px] w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-sm text-[var(--color-text)] placeholder:text-[var(--color-dim)] focus:border-[var(--color-accent)] focus:outline-none';
 
   return (
     <main className="pt-safe pb-nav-safe mx-auto w-full max-w-2xl px-4 md:pb-12">
@@ -245,7 +1004,7 @@ export default function SettingsScreen() {
 
       <div className="mt-5 space-y-5">
         {/* Appearance */}
-        <section className={cardClass} aria-labelledby="appearance-heading">
+        <section className={CARD_CLASS} aria-labelledby="appearance-heading">
           <div className="flex items-center gap-2.5">
             <Palette className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
             <h2 id="appearance-heading" className="text-base font-semibold">
@@ -315,7 +1074,7 @@ export default function SettingsScreen() {
         </section>
 
         {/* Addons */}
-        <section className={cardClass} aria-labelledby="addons-heading">
+        <section className={CARD_CLASS} aria-labelledby="addons-heading">
           <div className="flex items-center gap-2.5">
             <Puzzle className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
             <h2 id="addons-heading" className="text-base font-semibold">
@@ -348,7 +1107,7 @@ export default function SettingsScreen() {
                 autoCorrect="off"
                 spellCheck={false}
                 placeholder="https://example.com/manifest.json"
-                className={inputClass}
+                className={INPUT_CLASS}
               />
             </label>
             <button
@@ -396,108 +1155,16 @@ export default function SettingsScreen() {
           )}
 
           <ul className="mt-4 space-y-3">
-            {addons.map((addon) => {
-              const resources = resourceNames(addon.manifest);
-              const removing = confirmRemove === addon.manifestUrl;
-              const refreshing = refreshingUrl === addon.manifestUrl;
-              return (
-                <li
-                  key={addon.manifestUrl}
-                  className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] p-3.5"
-                >
-                  <div className="flex items-start gap-3">
-                    {addon.manifest.logo ? (
-                      <img
-                        src={addon.manifest.logo}
-                        alt=""
-                        className="h-10 w-10 shrink-0 rounded-xl bg-black/50 object-contain"
-                      />
-                    ) : (
-                      <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sm font-bold"
-                        aria-hidden="true"
-                      >
-                        {addon.manifest.name.slice(0, 1)}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold">{addon.manifest.name}</p>
-                      <p className="truncate text-xs text-[var(--color-dim)]">
-                        {maskUrl(addon.manifestUrl)}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {resources.map((r) => (
-                          <span
-                            key={r}
-                            className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[var(--color-text)]"
-                          >
-                            {r}
-                          </span>
-                        ))}
-                        <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-[var(--color-dim)]">
-                          {addon.manifest.catalogs?.length ?? 0} catalogs
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex items-center gap-2.5 border-t border-[var(--color-line)] pt-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={addon.enabled}
-                      aria-label={`Enable ${addon.manifest.name}`}
-                      onClick={() => setAddonEnabled(addon.manifestUrl, !addon.enabled)}
-                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                        addon.enabled ? 'bg-[var(--color-accent)]' : 'bg-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-1 h-5 w-5 rounded-full transition-all ${
-                          addon.enabled
-                            ? 'left-6 bg-[var(--color-accent-ink)]'
-                            : 'left-1 bg-white'
-                        }`}
-                      />
-                    </button>
-                    <span className="text-xs text-[var(--color-dim)]">
-                      {addon.enabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                    <span className="flex-1" />
-                    <button
-                      type="button"
-                      aria-label={`Refresh ${addon.manifest.name}`}
-                      disabled={refreshing}
-                      onClick={() => void refreshAddon(addon.manifestUrl, addon.manifest.name)}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-text)] disabled:opacity-40"
-                    >
-                      <RefreshCw
-                        className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (removing) {
-                          removeAddon(addon.manifestUrl);
-                          setConfirmRemove(null);
-                        } else {
-                          setConfirmRemove(addon.manifestUrl);
-                        }
-                      }}
-                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition ${
-                        removing
-                          ? 'bg-red-500 text-white'
-                          : 'border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-dim)] hover:text-[var(--color-text)]'
-                      }`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      {removing ? 'Confirm' : 'Remove'}
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
+            {addons.map((addon) => (
+              <AddonRow
+                key={addon.manifestUrl}
+                addon={addon}
+                removing={confirmRemove === addon.manifestUrl}
+                refreshing={refreshingUrl === addon.manifestUrl}
+                onRefresh={refreshAddon}
+                onRemoveToggle={handleRemoveToggle}
+              />
+            ))}
           </ul>
           {addons.length === 0 && (
             <p className="mt-4 text-xs text-[var(--color-dim)]">
@@ -507,7 +1174,7 @@ export default function SettingsScreen() {
         </section>
 
         {/* Nuvio Sync */}
-        <section className={cardClass} aria-labelledby="nuvio-account-heading">
+        <section className={CARD_CLASS} aria-labelledby="nuvio-account-heading">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <User className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
@@ -554,7 +1221,7 @@ export default function SettingsScreen() {
                     onChange={(e) => setSyncEmail(e.target.value)}
                     required
                     placeholder="you@example.com"
-                    className={inputClass}
+                    className={INPUT_CLASS}
                   />
                 </label>
                 <label className="block">
@@ -566,7 +1233,7 @@ export default function SettingsScreen() {
                     onChange={(e) => setSyncPassword(e.target.value)}
                     required
                     placeholder="Your Nuvio account password"
-                    className={inputClass}
+                    className={INPUT_CLASS}
                   />
                 </label>
                 <div className="flex flex-wrap gap-2.5 pt-1">
@@ -675,59 +1342,32 @@ export default function SettingsScreen() {
             </p>
           )}
 
-          <details className="mt-3">
+          <details
+            className="mt-3"
+            open={customSyncOpen}
+            onToggle={(e) => {
+              const open = e.currentTarget.open;
+              setCustomSyncOpen(open);
+              if (open) setCustomSyncMounted(true);
+            }}
+          >
             <summary className="inline-flex min-h-[36px] cursor-pointer items-center text-xs font-medium text-[var(--color-dim)] hover:text-[var(--color-text)]">
               Custom sync server (advanced)
             </summary>
-            <div className="mt-2.5 space-y-2.5 border-t border-[var(--color-line)] pt-3">
-              <p className="break-all text-xs text-[var(--color-dim)]">
-                Default: {sync.config.url}. Changing this signs you out.
-              </p>
-              <label className="block">
-                <span className="mb-1 block text-xs text-[var(--color-dim)]">Server URL</span>
-                <input
-                  type="url"
-                  inputMode="url"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  className={inputClass}
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-xs text-[var(--color-dim)]">
-                  Publishable (anon) key
-                </span>
-                <input
-                  type="password"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={anonKeyInput}
-                  onChange={(e) => setAnonKeyInput(e.target.value)}
-                  className={inputClass}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setSyncConfig(serverUrl, anonKeyInput);
-                  setServerUrl(serverUrl.trim().replace(/\/$/, ''));
-                  if (sync.session) void signOut();
-                  setAuthMsg('Server saved. Sign in to connect to it.');
-                }}
-                className="inline-flex min-h-[40px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)]"
-              >
-                Save server
-              </button>
-            </div>
+            {customSyncMounted && (
+              <CustomSyncServer
+                configUrl={sync.config.url}
+                initialUrl={sync.config.url}
+                initialAnonKey={sync.config.anonKey}
+                hasSession={Boolean(sync.session)}
+                onSaved={handleAuthMsg}
+              />
+            )}
           </details>
         </section>
 
         {/* Install on iPhone */}
-        <section className={cardClass} aria-labelledby="install-heading">
+        <section className={CARD_CLASS} aria-labelledby="install-heading">
           <div className="flex items-center gap-2.5">
             <Smartphone className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
             <h2 id="install-heading" className="text-base font-semibold">
@@ -756,473 +1396,16 @@ export default function SettingsScreen() {
         </section>
 
         {/* In-Browser Streaming Server (Unkernel · Chrome) */}
-        <section className={cardClass} aria-labelledby="unkernel-heading">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <Cpu className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
-              <h2 id="unkernel-heading" className="text-base font-semibold">
-                In-Browser Streaming Server (Unkernel · Chrome)
-              </h2>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                unkernel.status === 'running'
-                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30'
-                  : unkernel.status === 'error'
-                    ? 'bg-red-500/15 text-red-200 ring-1 ring-red-400/30'
-                    : unkernel.status === 'booting' || unkernel.status === 'installing'
-                      ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/30'
-                      : 'bg-white/10 text-[var(--color-dim)]'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  unkernel.status === 'running'
-                    ? 'bg-emerald-400'
-                    : unkernel.status === 'error'
-                      ? 'bg-red-400'
-                      : unkernel.status === 'booting' || unkernel.status === 'installing'
-                        ? 'animate-pulse bg-amber-300'
-                        : 'bg-[var(--color-dim)]'
-                }`}
-                aria-hidden="true"
-              />
-              {unkernel.status === 'running'
-                ? 'Running'
-                : unkernel.status === 'booting'
-                  ? 'Booting'
-                  : unkernel.status === 'installing'
-                    ? 'Installing'
-                    : unkernel.status === 'error'
-                      ? 'Error'
-                      : 'Idle'}
-            </span>
-          </div>
-
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
-            Boot an Alpine Linux WebAssembly VM directly in Chrome to run a local torrent
-            streaming server on{' '}
-            <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
-              127.0.0.1:11470
-            </code>
-            . Requires a Wisp WebSocket proxy for P2P TCP/UDP.
-          </p>
-
-          {!unkernelSupported ? (
-            <div className="mt-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5 text-xs text-[var(--color-dim)]">
-              Requires Chrome / Edge 137+ (WebAssembly JSPI)
-            </div>
-          ) : (
-            <div className="mt-3.5 space-y-3">
-              {unkernel.stage && (
-                <p className="text-xs font-medium text-[var(--color-text)]">{unkernel.stage}</p>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2">
-                {unkernel.status === 'running' ||
-                unkernel.status === 'booting' ||
-                unkernel.status === 'installing' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVmProbe(null);
-                      void stopUnkernelServer();
-                    }}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-semibold text-[var(--color-text)]"
-                  >
-                    {unkernel.status === 'booting' || unkernel.status === 'installing' ? (
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    )}
-                    Stop VM
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVmProbe(null);
-                      void startUnkernelServer().catch(() => undefined);
-                    }}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    Start VM
-                  </button>
-                )}
-
-                {unkernel.serverUrl && (
-                  <button
-                    type="button"
-                    disabled={vmProbing}
-                    onClick={() => {
-                      const target = unkernel.serverUrl;
-                      if (!target) return;
-                      setVmProbing(true);
-                      void probeStreamingServer(target)
-                        .then((res) => setVmProbe(res))
-                        .finally(() => setVmProbing(false));
-                    }}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)] disabled:opacity-40"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${vmProbing ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    Test VM endpoint
-                  </button>
-                )}
-
-                {vmProbe && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-dim)]">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        vmProbe.ok ? 'bg-emerald-400' : 'bg-red-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {vmProbe.ok ? `200 OK (${vmProbe.latencyMs} ms)` : 'Offline'}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                <label className="min-w-0 flex-1">
-                  <span className="mb-1 block text-xs text-[var(--color-dim)]">
-                    Wisp Proxy URL (wss://)
-                  </span>
-                  <input
-                    value={wispInput}
-                    onChange={(e) => setWispInput(e.target.value)}
-                    type="url"
-                    inputMode="url"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    placeholder="wss://anura.pro/"
-                    className={inputClass}
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWispUrl(wispInput);
-                    setWispInput(getWispUrl());
-                    setMessage('Wisp proxy URL saved.');
-                  }}
-                  className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-semibold text-[var(--color-text)]"
-                >
-                  Save Wisp
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-[var(--color-dim)]">Presets:</span>
-                {(
-                  [
-                    ['Anura', 'wss://anura.pro/'],
-                    ['Mercury', 'wss://wisp.mercurywork.shop/'],
-                    ['Unkernel (localhost)', 'wss://wisp.unkernel.dev:6680/'],
-                  ] as const
-                ).map(([label, url]) => (
-                  <button
-                    key={url}
-                    type="button"
-                    onClick={() => {
-                      setWispUrl(url);
-                      setWispInput(url);
-                      setMessage(`Wisp preset selected: ${label}`);
-                    }}
-                    className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 text-xs font-medium text-[var(--color-text)]"
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {unkernel.error && (
-            <p
-              role="alert"
-              className="mt-3 flex items-start gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 break-words">{unkernel.error}</span>
-            </p>
-          )}
-
-          {unkernel.logs.length > 0 && (
-            <details className="mt-3" open={unkernel.status === 'error'}>
-              <summary className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--color-dim)] hover:text-[var(--color-text)]">
-                <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                Live boot logs ({unkernel.logs.length} lines)
-              </summary>
-              <pre
-                ref={logsPreRef}
-                className="mt-2 max-h-48 max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-[var(--color-line)] bg-black/60 p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
-              >
-                {unkernel.logs.join('\n')}
-              </pre>
-            </details>
-          )}
-        </section>
+        <UnkernelSection onMessage={handleMessage} />
 
         {/* Streaming Server (Torrent Playback) */}
-        <section className={cardClass} aria-labelledby="streaming-server-heading">
-          <div className="flex items-center gap-2.5">
-            <Server className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
-            <h2 id="streaming-server-heading" className="text-base font-semibold">
-              Streaming Server (Torrent Playback)
-            </h2>
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
-            Browsers cannot stream raw BitTorrent P2P directly. Configure your primary Stremio
-            Service or self-hosted server plus up to 3 automatic fallback servers.
-          </p>
-
-          <div className="mt-3.5 space-y-2.5">
-            <label className="block">
-              <span className="mb-1 block text-xs text-[var(--color-dim)]">
-                Primary Server URL
-              </span>
-              <input
-                value={streamingServerInput}
-                onChange={(e) => setStreamingServerInput(e.target.value)}
-                type="url"
-                inputMode="url"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder={LOCAL_STREMIO_HTTP_URL}
-                className={inputClass}
-              />
-            </label>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {([0, 1, 2] as const).map((idx) => (
-                <label key={idx} className="block">
-                  <span className="mb-1 block text-[11px] text-[var(--color-dim)]">
-                    Fallback {idx + 1}
-                  </span>
-                  <input
-                    value={fallbackInputs[idx]}
-                    onChange={(e) => {
-                      const next: [string, string, string] = [...fallbackInputs];
-                      next[idx] = e.target.value;
-                      setFallbackInputs(next);
-                    }}
-                    type="url"
-                    inputMode="url"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    placeholder="https://..."
-                    className={inputClass}
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setStreamingErr(null);
-                  setStreamingMsg(null);
-                  const allRaw = [streamingServerInput, ...fallbackInputs];
-                  for (const raw of allRaw) {
-                    const trimmed = raw.trim().replace(/\/+$/, '');
-                    if (!trimmed) continue;
-                    try {
-                      const parsed = new URL(trimmed);
-                      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-                        setStreamingErr('All server URLs must start with http:// or https://.');
-                        return;
-                      }
-                    } catch {
-                      setStreamingErr(
-                        'Enter valid server URLs (for example http://127.0.0.1:11470).',
-                      );
-                      return;
-                    }
-                  }
-                  setStreamingServerUrl(streamingServerInput);
-                  setStreamingServerFallbacks(fallbackInputs);
-                  const savedPrimary = getStreamingServerUrl();
-                  const savedFallbacks = getStreamingServerFallbacks();
-                  setStreamingServerInput(savedPrimary);
-                  setFallbackInputs([
-                    savedFallbacks[0] ?? '',
-                    savedFallbacks[1] ?? '',
-                    savedFallbacks[2] ?? '',
-                  ]);
-                  setStreamingMsg(
-                    savedPrimary || savedFallbacks.length > 0
-                      ? 'Streaming server pool saved. Player will fail over automatically.'
-                      : 'Streaming servers cleared.',
-                  );
-                }}
-                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
-              >
-                Save servers
-              </button>
-
-              <button
-                type="button"
-                disabled={probingServers}
-                onClick={() => {
-                  setStreamingErr(null);
-                  setStreamingMsg(null);
-                  const targets = [streamingServerInput, ...fallbackInputs]
-                    .map((u) => u.trim().replace(/\/+$/, ''))
-                    .filter(Boolean);
-                  if (targets.length === 0) {
-                    setStreamingErr('Enter at least one server URL to test.');
-                    return;
-                  }
-                  setProbingServers(true);
-                  void Promise.all(
-                    targets.map(async (target) => {
-                      const res = await probeStreamingServer(target);
-                      return [target, res] as const;
-                    }),
-                  )
-                    .then((entries) => {
-                      const next: Record<string, { ok: boolean; latencyMs: number }> = {};
-                      for (const [k, v] of entries) next[k] = v;
-                      setServerProbes(next);
-                    })
-                    .finally(() => setProbingServers(false));
-                }}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 text-xs font-medium text-[var(--color-text)] disabled:opacity-40"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${probingServers ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                {probingServers ? 'Testing...' : 'Test servers'}
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-[var(--color-dim)]">Quick fill:</span>
-            <button
-              type="button"
-              onClick={() => {
-                setStreamingErr(null);
-                setStreamingServerInput(LOCAL_STREMIO_HTTPS_URL);
-                setStreamingServerUrl(LOCAL_STREMIO_HTTPS_URL);
-                setStreamingMsg('Local Stremio HTTPS saved (local.strem.io:12470).');
-              }}
-              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 text-xs font-medium text-[var(--color-text)]"
-            >
-              Local Stremio HTTPS (12470)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setStreamingErr(null);
-                setStreamingServerInput(LOCAL_STREMIO_HTTP_URL);
-                setStreamingServerUrl(LOCAL_STREMIO_HTTP_URL);
-                setStreamingMsg('Local Stremio HTTP saved (127.0.0.1:11470).');
-              }}
-              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 text-xs font-medium text-[var(--color-text)]"
-            >
-              Local Stremio HTTP (11470)
-            </button>
-          </div>
-
-          {Object.keys(serverProbes).length > 0 && (
-            <ul className="mt-3 space-y-1.5">
-              {Object.entries(serverProbes).map(([url, result]) => (
-                <li
-                  key={url}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs"
-                >
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        result.ok ? 'bg-emerald-400' : 'bg-red-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate text-[var(--color-text)]">{url}</span>
-                  </span>
-                  <span className="shrink-0 text-[11px] font-medium text-[var(--color-dim)]">
-                    {result.ok ? `${result.latencyMs} ms` : 'Offline'}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {streamingMsg && (
-            <p
-              role="status"
-              className="mt-3 flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
-            >
-              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{streamingMsg}</span>
-            </p>
-          )}
-          {streamingErr && (
-            <p
-              role="alert"
-              className="mt-3 flex items-center gap-2 rounded-2xl border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3.5 py-2.5 text-xs text-red-200"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{streamingErr}</span>
-            </p>
-          )}
-        </section>
+        <StreamingServerSection />
 
         {/* Advanced: CORS / DNS proxy */}
-        <section className={cardClass} aria-labelledby="proxy-heading">
-          <div className="flex items-center gap-2.5">
-            <Globe className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
-            <h2 id="proxy-heading" className="text-base font-semibold">
-              CORS / DNS Proxy
-            </h2>
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-dim)]">
-            Optional proxy templates (up to 3, one per line) for addons blocked by CORS or ISP
-            DNS (such as Torrentio in Brazil). Use{' '}
-            <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-text)]">
-              {'{url}'}
-            </code>{' '}
-            as placeholder. Direct requests run first, then fall back through each proxy. You can
-            also enable 1.1.1.1 / Cloudflare DNS on your device.
-          </p>
-          <div className="mt-3 space-y-2.5">
-            <label className="block">
-              <span className="sr-only">CORS and DNS proxy templates</span>
-              <textarea
-                rows={3}
-                value={proxyInput}
-                onChange={(e) => setProxyInput(e.target.value)}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder={'https://your-worker.workers.dev/?url={url}\n(Leave empty for direct connections)'}
-                className="w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface-2)] px-4 py-3 text-xs text-[var(--color-text)] placeholder:text-[var(--color-dim)] focus:border-[var(--color-accent)] focus:outline-none"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                setProxyTemplate(proxyInput.trim());
-                setMessage('Proxy setting saved. Reload Home to retry your addons.');
-              }}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-2xl bg-[var(--color-accent)] px-5 text-xs font-semibold text-[var(--color-accent-ink)]"
-            >
-              Save proxies
-            </button>
-          </div>
-        </section>
+        <ProxySection onMessage={handleMessage} />
 
         {/* Library data */}
-        <section className={cardClass} aria-labelledby="library-heading">
+        <section className={CARD_CLASS} aria-labelledby="library-heading">
           <div className="flex items-center gap-2.5">
             <Database className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
             <h2 id="library-heading" className="text-base font-semibold">
@@ -1286,7 +1469,7 @@ export default function SettingsScreen() {
         </section>
 
         {/* About */}
-        <section className={cardClass} aria-labelledby="about-heading">
+        <section className={CARD_CLASS} aria-labelledby="about-heading">
           <div className="flex items-center gap-2.5">
             <Info className="h-5 w-5 text-[var(--color-accent)]" aria-hidden="true" />
             <h2 id="about-heading" className="text-base font-semibold">

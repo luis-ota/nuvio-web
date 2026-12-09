@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type RefObject,
+} from 'react';
 import {
   AlertCircle,
   Check,
@@ -80,14 +89,222 @@ function fmt(seconds: number): string {
 
 const RATES = [0.5, 1, 1.25, 1.5, 2];
 
+interface SeekSignal {
+  position: number;
+  nonce: number;
+  resetDuration?: boolean;
+}
+
+interface SeekBarProps {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  seekSignal: SeekSignal;
+  onScrubStart: () => void;
+  visible: boolean;
+}
+
+/* Isolated seek bar: owns time/duration state so the ~4x/s timeupdate
+   events re-render only this small subtree, throttled to ~250ms, instead
+   of the whole player. Explicit seeks arrive via seekSignal (user-paced,
+   negligible) and scrubbing suppresses incoming updates locally. */
+const SeekBar = memo(function SeekBar({
+  videoRef,
+  seekSignal,
+  onScrubStart,
+  visible,
+}: SeekBarProps) {
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const lastFlushRef = useRef(0);
+  const trailingRef = useRef<number | null>(null);
+  const scrubbingRef = useRef(false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    let cancelled = false;
+
+    const clearTrailing = () => {
+      if (trailingRef.current) {
+        window.clearTimeout(trailingRef.current);
+        trailingRef.current = null;
+      }
+    };
+    const flush = () => {
+      clearTrailing();
+      lastFlushRef.current = Date.now();
+      if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
+      setTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    };
+    const onTimeUpdate = () => {
+      // Chrome hidden is the steady playback state: skip renders entirely
+      // and resync from the element when it becomes visible again.
+      if (cancelled || scrubbingRef.current || !visibleRef.current) return;
+      const elapsed = Date.now() - lastFlushRef.current;
+      if (elapsed >= 250) {
+        flush();
+      } else if (!trailingRef.current) {
+        trailingRef.current = window.setTimeout(() => {
+          trailingRef.current = null;
+          if (!cancelled && !scrubbingRef.current && visibleRef.current) flush();
+        }, 250 - elapsed);
+      }
+    };
+    const onMeta = () => {
+      if (cancelled) return;
+      if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
+      setTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    };
+
+    video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('loadedmetadata', onMeta);
+    video.addEventListener('durationchange', onMeta);
+    onMeta();
+
+    return () => {
+      cancelled = true;
+      clearTrailing();
+      video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('loadedmetadata', onMeta);
+      video.removeEventListener('durationchange', onMeta);
+    };
+  }, [videoRef]);
+
+  useEffect(() => {
+    if (seekSignal.nonce === 0) return;
+    if (trailingRef.current) {
+      window.clearTimeout(trailingRef.current);
+      trailingRef.current = null;
+    }
+    lastFlushRef.current = Date.now();
+    setTime(seekSignal.position);
+    if (seekSignal.resetDuration) {
+      setDuration(0);
+    } else {
+      const video = videoRef.current;
+      if (video && Number.isFinite(video.duration) && video.duration > 0) {
+        setDuration(video.duration);
+      }
+    }
+  }, [seekSignal, videoRef]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const video = videoRef.current;
+    if (!video) return;
+    if (trailingRef.current) {
+      window.clearTimeout(trailingRef.current);
+      trailingRef.current = null;
+    }
+    lastFlushRef.current = Date.now();
+    setTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
+  }, [visible, videoRef]);
+
+  const endScrub = useCallback(() => {
+    scrubbingRef.current = false;
+    const video = videoRef.current;
+    if (!video) return;
+    if (trailingRef.current) {
+      window.clearTimeout(trailingRef.current);
+      trailingRef.current = null;
+    }
+    lastFlushRef.current = Date.now();
+    setTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
+  }, [videoRef]);
+
+  const handlePointerDown = () => {
+    scrubbingRef.current = true;
+    onScrubStart();
+    window.addEventListener('pointerup', endScrub, { once: true });
+    window.addEventListener('pointercancel', endScrub, { once: true });
+  };
+
+  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const video = videoRef.current;
+    if (!video) return;
+    onScrubStart();
+    const next = Number(e.target.value);
+    video.currentTime = next;
+    lastFlushRef.current = Date.now();
+    setTime(next);
+    if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
+  };
+
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
+
+  return (
+    <div className="flex items-center gap-3 text-xs font-medium tabular-nums text-zinc-200">
+      <span className="w-11 text-right">{fmt(time)}</span>
+      <input
+        type="range"
+        aria-label="Seek"
+        min={0}
+        max={duration || 0}
+        step={0.1}
+        value={time}
+        onChange={handleChange}
+        onPointerDown={handlePointerDown}
+        onPointerUp={endScrub}
+        onPointerCancel={endScrub}
+        onBlur={endScrub}
+        style={{
+          background: `linear-gradient(to right, var(--color-accent) ${progressPct}%, rgb(255 255 255 / 0.22) ${progressPct}%)`,
+        }}
+        className="nuvio-range h-1 flex-1 rounded-full"
+      />
+      <span className="w-11">{fmt(duration)}</span>
+    </div>
+  );
+});
+
+function sameLevels(a: PlayerLevel[], b: PlayerLevel[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (lvl, i) =>
+        lvl.index === b[i].index &&
+        lvl.label === b[i].label &&
+        lvl.height === b[i].height &&
+        lvl.bitrate === b[i].bitrate,
+    )
+  );
+}
+
+function sameAudioTracks(a: PlayerAudioTrack[], b: PlayerAudioTrack[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((track, i) => track.index === b[i].index && track.label === b[i].label && track.lang === b[i].lang)
+  );
+}
+
+function prefersReducedData(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const conn = (
+    navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }
+  ).connection;
+  return Boolean(
+    conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g',
+  );
+}
+
+interface NextResolvedEntry {
+  videoId: string;
+  promise: Promise<PlayRequest | null>;
+  resolved: PlayRequest | null;
+}
+
 export default function PlayerScreen() {
   const initial = getPendingPlay();
   const [current, setCurrent] = useState<PlayRequest | null>(initial);
   const [error, setError] = useState<string | null>(null);
   const [buffering, setBuffering] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [time, setTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [seekSignal, setSeekSignal] = useState<SeekSignal>({ position: 0, nonce: 0 });
   const [chrome, setChrome] = useState(true);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [muted, setMuted] = useState(false);
@@ -112,6 +329,7 @@ export default function PlayerScreen() {
   const [endedNext, setEndedNext] = useState<PlayRequest | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [seekFlash, setSeekFlash] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
+  const [nextPreloadUrl, setNextPreloadUrl] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -123,6 +341,23 @@ export default function PlayerScreen() {
   const pendingResumeRef = useRef<number | null>(null);
   const currentRef = useRef<PlayRequest | null>(initial);
   currentRef.current = current;
+  const activeSheetRef = useRef<SheetKind>(null);
+  activeSheetRef.current = activeSheet;
+  const playbackRateRef = useRef(1);
+  const lastPokeRef = useRef(0);
+  const seekNonceRef = useRef(0);
+  const lastSavedRef = useRef<{ videoId: string; position: number; duration: number } | null>(null);
+  const attemptedUrlsRef = useRef<Set<string>>(new Set(initial?.url ? [initial.url] : []));
+  const activeVideoIdRef = useRef<string | null>(initial?.videoId ?? null);
+  const expectedFailoverUrlRef = useRef<string | null>(null);
+  const failoverLockRef = useRef(false);
+  const nextResolvedRef = useRef<NextResolvedEntry | null>(null);
+  const nextPreloadUrlRef = useRef<string | null>(null);
+
+  const bumpSeekSignal = useCallback((position: number, resetDuration = false) => {
+    seekNonceRef.current += 1;
+    setSeekSignal({ position, nonce: seekNonceRef.current, resetDuration });
+  }, []);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimer.current) {
@@ -133,6 +368,12 @@ export default function PlayerScreen() {
 
   const pokeChrome = useCallback(() => {
     setChrome(true);
+    // Pointer-move can fire many times per second; resetting the hide
+    // timer on every event is churn. Throttle rescheduling to 400ms -
+    // chrome stays visible while the pointer keeps moving.
+    const now = Date.now();
+    if (hideTimer.current && now - lastPokeRef.current < 400) return;
+    lastPokeRef.current = now;
     clearHideTimer();
     hideTimer.current = window.setTimeout(() => {
       const v = videoRef.current;
@@ -151,16 +392,40 @@ export default function PlayerScreen() {
     flashTimer.current = window.setTimeout(() => setSeekFlash(null), 650);
   }, []);
 
-  const saveProgress = useCallback(() => {
+  useEffect(
+    () => () => {
+      clearHideTimer();
+      if (flashTimer.current) window.clearTimeout(flashTimer.current);
+      if (singleTapTimer.current) window.clearTimeout(singleTapTimer.current);
+    },
+    [clearHideTimer],
+  );
+
+  const saveProgress = useCallback((targetReq?: PlayRequest) => {
     const video = videoRef.current;
-    const req = currentRef.current;
+    const req = targetReq ?? currentRef.current;
     if (!video || !req || !Number.isFinite(video.duration) || video.duration <= 0) return;
-    const fraction = video.currentTime / video.duration;
-    if (fraction >= 0.95) {
-      removeProgress(req.videoId);
+    const position = video.currentTime;
+    const duration = video.duration;
+    // setProgress stringifies and writes the whole library; skip when the
+    // position has not meaningfully moved (paused repeats, teardown calls).
+    const last = lastSavedRef.current;
+    if (
+      last &&
+      last.videoId === req.videoId &&
+      Math.abs(last.position - position) < 0.5 &&
+      Math.abs(last.duration - duration) < 1
+    ) {
       return;
     }
-    setProgress(req.videoId, video.currentTime, video.duration, {
+    const fraction = position / duration;
+    if (fraction >= 0.95) {
+      removeProgress(req.videoId);
+      lastSavedRef.current = { videoId: req.videoId, position, duration };
+      return;
+    }
+    lastSavedRef.current = { videoId: req.videoId, position, duration };
+    setProgress(req.videoId, position, duration, {
       title: req.title,
       poster: req.poster,
       type: req.metaType,
@@ -180,6 +445,75 @@ export default function PlayerScreen() {
       navigate('/');
     }
   }, [saveProgress]);
+
+  // Resolve the next episode URL once (addon JSON only, no media bytes) and
+  // cache the promise/result so the ended transition reuses it instead of
+  // re-querying addons. Prefetch is gated by maybePrefetchNext; the ended
+  // handler calls this directly as the fallback when nothing was prefetched.
+  const resolveNextEpisode = useCallback((req: PlayRequest): Promise<PlayRequest | null> => {
+    const next = req.next;
+    if (!next) return Promise.resolve(null);
+    const existing = nextResolvedRef.current;
+    if (existing && existing.videoId === next.videoId) return existing.promise;
+    const entry: NextResolvedEntry = {
+      videoId: next.videoId,
+      promise: Promise.resolve(null),
+      resolved: null,
+    };
+    const promise = (async (): Promise<PlayRequest | null> => {
+      try {
+        const { streams } = await aggregateStreams(next.type, next.videoId);
+        const first = streams.find((s) => s.playable && s.url);
+        if (!first?.url) return null;
+        return {
+          url: first.url,
+          title: next.title,
+          videoId: next.videoId,
+          metaId: next.metaId,
+          metaType: next.type,
+          season: next.season,
+          episode: next.episode,
+          poster: req.poster,
+          year: req.year,
+          addonManifestUrl: first.addonManifestUrl,
+          fallbackUrls: first.fallbackUrls,
+        };
+      } catch {
+        return null;
+      }
+    })();
+    entry.promise = promise;
+    nextResolvedRef.current = entry;
+    void promise.then((resolved) => {
+      entry.resolved = resolved;
+      // Do not cache failures: the ended handler may retry once, fresh.
+      if (!resolved && nextResolvedRef.current === entry) nextResolvedRef.current = null;
+    });
+    return promise;
+  }, []);
+
+  // Called from the periodic tick (reads refs, no render): near the end of
+  // an episode, resolve the next URL early, and under 90s remaining add a
+  // metadata-only preload hint for it. Skipped entirely on data-saver or
+  // slow-2g/2g; never downloads media ahead of the transition.
+  const maybePrefetchNext = useCallback(() => {
+    const video = videoRef.current;
+    const req = currentRef.current;
+    if (!video || !req?.next) return;
+    if (prefersReducedData()) return;
+    if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+    const remaining = video.duration - video.currentTime;
+    if (remaining > 300) return;
+    const resolved = resolveNextEpisode(req);
+    if (remaining >= 90) return;
+    void resolved.then((nextReq) => {
+      if (!nextReq?.url) return;
+      if (currentRef.current?.next?.videoId !== nextReq.videoId) return;
+      if (nextPreloadUrlRef.current === nextReq.url) return;
+      nextPreloadUrlRef.current = nextReq.url;
+      setNextPreloadUrl(nextReq.url);
+    });
+  }, [resolveNextEpisode]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -220,10 +554,10 @@ export default function PlayerScreen() {
       const max = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const next = Math.max(0, Math.min(max, video.currentTime + delta));
       video.currentTime = next;
-      setTime(next);
+      bumpSeekSignal(next);
       flashSeek(delta < 0 ? 'left' : 'right', delta < 0 ? '-10s' : '+10s');
     },
-    [flashSeek],
+    [bumpSeekSignal, flashSeek],
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -275,14 +609,39 @@ export default function PlayerScreen() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !current) return;
+    // Failover bookkeeping: a URL announced by onError keeps the attempted
+    // chain; anything else (new episode, manual retry, source switch)
+    // starts a fresh chain from this URL. The chain only moves forward
+    // through candidates and each URL is tried at most once, so failover
+    // can never loop.
+    const isFailover = expectedFailoverUrlRef.current === current.url;
+    const videoChanged = activeVideoIdRef.current !== current.videoId;
+    if (isFailover) {
+      expectedFailoverUrlRef.current = null;
+      attemptedUrlsRef.current.add(current.url);
+    } else {
+      activeVideoIdRef.current = current.videoId;
+      attemptedUrlsRef.current = new Set([current.url]);
+      expectedFailoverUrlRef.current = null;
+    }
+    failoverLockRef.current = false;
     setError(null);
-    setBuffering(false);
+    // Keep the spinner up across a failover swap instead of flashing the
+    // dead frame while the backup source attaches.
+    // Spinner from attach time: torrent metadata waits (the longest phase)
+    // produce no other UI signal before the first frame.
+    setBuffering(true);
     setEndedNext(null);
     setCountdown(null);
     setLevels([]);
     setActiveLevel(-1);
     setAudioTracks([]);
     setActiveAudio(0);
+    if (videoChanged) {
+      nextPreloadUrlRef.current = null;
+      setNextPreloadUrl(null);
+    }
+    bumpSeekSignal(0, true);
 
     const resume = getProgress(current.videoId);
     pendingResumeRef.current =
@@ -290,24 +649,46 @@ export default function PlayerScreen() {
         ? resume.position
         : null;
 
-    const handle = attachPlayer(video, current.url, {
-      onError: (message) => {
+    let stallTimer: number | null = null;
+    const handleAttachError = (message: string) => {
+        // Duplicate error events before teardown must not advance twice.
+        if (failoverLockRef.current) return;
         const candidates = current.fallbackUrls ?? [];
         const currentIdx = candidates.indexOf(current.url);
-        const nextIdx = currentIdx >= 0 ? currentIdx + 1 : 0;
-        const nextUrl = candidates[nextIdx];
-        if (nextUrl && nextUrl !== current.url) {
+        const startIdx = currentIdx >= 0 ? currentIdx + 1 : 0;
+        let nextUrl: string | undefined;
+        let nextIdx = -1;
+        for (let i = startIdx; i < candidates.length; i += 1) {
+          const candidate = candidates[i];
+          if (candidate && candidate !== current.url && !attemptedUrlsRef.current.has(candidate)) {
+            nextUrl = candidate;
+            nextIdx = i;
+            break;
+          }
+        }
+        if (nextUrl && nextIdx >= 0) {
+          failoverLockRef.current = true;
+          attemptedUrlsRef.current.add(nextUrl);
+          expectedFailoverUrlRef.current = nextUrl;
           setFallbackStatus(`Trying backup server (${nextIdx + 1}/${candidates.length})...`);
           setError(null);
+          // Spinner and status appear on the first error, while the
+          // backup attaches, instead of waiting for a waiting event.
+          setBuffering(true);
           setCurrent({ ...current, url: nextUrl });
           return;
         }
         setFallbackStatus(null);
         setBuffering(false);
         setError(message);
-      },
-      onLevels: (nextLevels) => setLevels(nextLevels),
-      onAudioTracks: (nextAudio) => setAudioTracks(nextAudio),
+    };
+
+    const handle = attachPlayer(video, current.url, {
+      onError: handleAttachError,
+      onLevels: (nextLevels) =>
+        setLevels((prev) => (sameLevels(prev, nextLevels) ? prev : nextLevels)),
+      onAudioTracks: (nextAudio) =>
+        setAudioTracks((prev) => (sameAudioTracks(prev, nextAudio) ? prev : nextAudio)),
     });
     playerHandleRef.current = handle;
 
@@ -317,6 +698,7 @@ export default function PlayerScreen() {
       try {
         if (Math.abs(video.currentTime - target) > 2) {
           video.currentTime = target;
+          bumpSeekSignal(target);
         }
         if (clearAfter || Math.abs(video.currentTime - target) <= 2) {
           pendingResumeRef.current = null;
@@ -327,13 +709,13 @@ export default function PlayerScreen() {
     };
 
     const onLoaded = () => {
-      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
-      video.playbackRate = playbackRate;
+      video.playbackRate = playbackRateRef.current;
       tryResumeSeek(false);
       video.play().catch(() => undefined);
     };
 
     const onCanPlay = () => {
+      if (stallTimer !== null) window.clearTimeout(stallTimer);
       setBuffering(false);
       tryResumeSeek(true);
     };
@@ -345,22 +727,15 @@ export default function PlayerScreen() {
       setPlaying(true);
     };
 
-    const onTime = () => {
-      setTime(video.currentTime);
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        setDuration(video.duration);
-      }
-    };
-
     const onPlay = () => setPlaying(true);
     const onPause = () => {
       setBuffering(false);
       setPlaying(false);
-      saveProgress();
+      saveProgress(current);
     };
 
     const onEnded = async () => {
-      saveProgress();
+      saveProgress(current);
       const req = currentRef.current;
       if (req?.metaId) {
         recordHistory({
@@ -372,26 +747,14 @@ export default function PlayerScreen() {
         });
       }
       if (req?.next) {
-        try {
-          const { streams } = await aggregateStreams(req.next.type, req.next.videoId);
-          const first = streams.find((s) => s.playable && s.url);
-          if (first?.url) {
-            setEndedNext({
-              url: first.url,
-              title: req.next.title,
-              videoId: req.next.videoId,
-              metaId: req.next.metaId,
-              metaType: req.next.type,
-              season: req.next.season,
-              episode: req.next.episode,
-              poster: req.poster,
-              year: req.year,
-              addonManifestUrl: first.addonManifestUrl,
-            });
-            setCountdown(10);
-          }
-        } catch {
-          /* ended overlay simply won't offer next episode */
+        nextPreloadUrlRef.current = null;
+        setNextPreloadUrl(null);
+        // Reuses the prefetched resolution when available; otherwise
+        // resolves now, exactly as before.
+        const nextReq = await resolveNextEpisode(req);
+        if (nextReq) {
+          setEndedNext(nextReq);
+          setCountdown(10);
         }
       }
     };
@@ -400,35 +763,67 @@ export default function PlayerScreen() {
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('playing', onPlaying);
-    video.addEventListener('timeupdate', onTime);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('ended', onEnded);
 
+    // Stall watchdog: a dead torrent can wait out the guest's full metadata
+    // timeout without ever firing a video error. When a backup server URL
+    // exists, fail over after 15s without a first frame instead of waiting
+    // it out; with no backup, keep waiting (metadata may still arrive).
+    const hasBackup = (current.fallbackUrls ?? []).some(
+      (u) => u && u !== current.url && !attemptedUrlsRef.current.has(u),
+    );
+    if (hasBackup) {
+      stallTimer = window.setTimeout(() => {
+        if (video.readyState < 3) {
+          handleAttachError('Playback timed out before the first frame. Try another source.');
+        }
+      }, 15000);
+    }
+
     return () => {
+      if (stallTimer !== null) window.clearTimeout(stallTimer);
+      // Save before destroy() clears src/duration, so teardown via any
+      // path (failover, source switch, back navigation) keeps progress.
+      // Snapshot the departing request: currentRef already points at the
+      // incoming episode when a transition cleanup runs.
+      saveProgress(current);
       playerHandleRef.current = null;
       handle.destroy();
       video.removeEventListener('loadedmetadata', onLoaded);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('playing', onPlaying);
-      video.removeEventListener('timeupdate', onTime);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('ended', onEnded);
     };
-  }, [current, reloadNonce, saveProgress]);
+  }, [bumpSeekSignal, current, reloadNonce, resolveNextEpisode, saveProgress]);
 
-  // Periodic progress saving + on pagehide.
+  // Periodic progress saving (15s, deduped in saveProgress) plus the same
+  // tick checks whether the next episode should be prefetched. Pause,
+  // pagehide, visibility loss, source switch and teardown still save
+  // immediately, so the longer interval only matters on a hard crash.
   useEffect(() => {
-    const interval = window.setInterval(saveProgress, 5000);
+    const tick = () => {
+      saveProgress();
+      maybePrefetchNext();
+    };
+    const interval = window.setInterval(tick, 15000);
     const onHide = () => saveProgress();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') saveProgress();
+    };
     window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      saveProgress();
       window.clearInterval(interval);
       window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [saveProgress]);
+  }, [maybePrefetchNext, saveProgress]);
 
   // Next-episode countdown.
   useEffect(() => {
@@ -449,22 +844,53 @@ export default function PlayerScreen() {
   }, [countdown, endedNext]);
 
   // Addon subtitles: fetch tracks, convert SRT->VTT, attach as Blob <track>s.
+  // Deferred until playback is actually playing (or a 4s fallback for
+  // blocked-autoplay starts) so subtitle fetches and conversions never
+  // compete with manifest/first-segment startup. Keyed by videoId only:
+  // a failover URL swap for the same episode no longer refetches and
+  // re-converts every track. Fetches are aborted on cleanup.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !current) return;
+    const req = current;
+    if (!video || !req) return;
     let cancelled = false;
+    const controller = new AbortController();
     const created: AddonSubTrack[] = [];
+    let wake: (() => void) | null = null;
+    let wakeTimer: number | null = null;
+
+    const onWake = () => {
+      if (wakeTimer) {
+        window.clearTimeout(wakeTimer);
+        wakeTimer = null;
+      }
+      video.removeEventListener('playing', onWake);
+      const resolve = wake;
+      wake = null;
+      resolve?.();
+    };
 
     void (async () => {
-      const subs = await aggregateSubtitles(current.metaType ?? 'movie', current.videoId).catch(
+      const alreadyPlaying = !video.paused && video.readyState >= 2;
+      if (!alreadyPlaying) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          wakeTimer = window.setTimeout(onWake, 4000);
+          video.addEventListener('playing', onWake, { once: true });
+        });
+      }
+      if (cancelled) return;
+      const subs = await aggregateSubtitles(req.metaType ?? 'movie', req.videoId).catch(
         () => [],
       );
       if (cancelled || subs.length === 0) return;
       for (const [idx, sub] of subs.slice(0, 12).entries()) {
+        if (cancelled) break;
         try {
-          const res = await fetch(sub.url);
-          if (!res.ok) continue;
+          const res = await fetch(sub.url, { signal: controller.signal });
+          if (!res.ok || cancelled) continue;
           const text = await res.text();
+          if (cancelled) break;
           const vtt = srtToVtt(text);
           const label = sub.lang ?? `Subtitle ${idx + 1}`;
           const id = `addon-${idx}`;
@@ -482,14 +908,23 @@ export default function PlayerScreen() {
           video.appendChild(el);
           created.push({ id, label, lang: sub.lang ?? '', blobUrl, element: el });
         } catch {
-          /* subtitle failed — other tracks/streams still work */
+          if (cancelled) break;
+          /* subtitle failed - other tracks/streams still work */
         }
+        // Yield between tracks so conversion/blob work stays off the
+        // playback/render path; the loop is sequential by design.
+        await new Promise<void>((resolve) => window.setTimeout(() => resolve(), 0));
       }
       if (!cancelled) setAddonTracks(created);
     })();
 
     return () => {
       cancelled = true;
+      controller.abort();
+      if (wakeTimer) window.clearTimeout(wakeTimer);
+      video.removeEventListener('playing', onWake);
+      wake?.();
+      wake = null;
       for (const t of created) {
         t.element?.remove();
         if (t.blobUrl) URL.revokeObjectURL(t.blobUrl);
@@ -497,7 +932,10 @@ export default function PlayerScreen() {
       setAddonTracks([]);
       setActiveSubId(null);
     };
-  }, [current]);
+    // Keyed by episode identity, not the full request object: failover
+    // swaps only the URL and must not restart subtitle work.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.videoId, current?.metaType]);
 
   // Listen to native/HLS textTracks for embedded subtitles/captions.
   useEffect(() => {
@@ -526,7 +964,18 @@ export default function PlayerScreen() {
           textTrack: track,
         });
       });
-      setNativeTracks(embedded);
+      setNativeTracks((prev) => {
+        const unchanged =
+          prev.length === embedded.length &&
+          prev.every(
+            (track, i) =>
+              track.id === embedded[i].id &&
+              track.label === embedded[i].label &&
+              track.lang === embedded[i].lang &&
+              track.textTrack === embedded[i].textTrack,
+          );
+        return unchanged ? prev : embedded;
+      });
     };
 
     syncNativeTracks();
@@ -537,7 +986,7 @@ export default function PlayerScreen() {
       list.removeEventListener('addtrack', syncNativeTracks);
       list.removeEventListener('removetrack', syncNativeTracks);
     };
-  }, [addonTracks, current]);
+  }, [addonTracks]);
 
   // Keyboard shortcuts (desktop).
   useEffect(() => {
@@ -546,7 +995,7 @@ export default function PlayerScreen() {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       const video = videoRef.current;
       if (!video) return;
-      if (e.key === 'Escape' && activeSheet) {
+      if (e.key === 'Escape' && activeSheetRef.current) {
         setActiveSheet(null);
         return;
       }
@@ -566,7 +1015,7 @@ export default function PlayerScreen() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeSheet, seekBy, toggleFullscreen, togglePlay]);
+  }, [seekBy, toggleFullscreen, togglePlay]);
 
   // Reset cached sources when videoId changes.
   useEffect(() => {
@@ -669,6 +1118,16 @@ export default function PlayerScreen() {
     [activeSheet, chrome, hideChrome, pokeChrome, seekBy],
   );
 
+  const externalPlayerItems = useMemo(() => {
+    if (!current?.url) return null;
+    const urls = buildExternalPlayerUrls(current.url);
+    return [
+      { label: 'Outplayer', href: urls.outplayer },
+      { label: 'Infuse', href: urls.infuse },
+      { label: 'VLC', href: urls.vlc },
+    ];
+  }, [current?.url]);
+
   if (!initial) {
     return (
       <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--color-bg)] px-6 text-center text-[var(--color-text)]">
@@ -687,17 +1146,6 @@ export default function PlayerScreen() {
     );
   }
 
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
-  const externalPlayerItems = useMemo(() => {
-    if (!current?.url) return null;
-    const urls = buildExternalPlayerUrls(current.url);
-    return [
-      { label: 'Outplayer', href: urls.outplayer },
-      { label: 'Infuse', href: urls.infuse },
-      { label: 'VLC', href: urls.vlc },
-    ];
-  }, [current?.url]);
-
   return (
     <main className="bg-black text-white select-none">
       <div
@@ -714,6 +1162,22 @@ export default function PlayerScreen() {
           playsInline
           preload="auto"
         />
+
+        {/* Next-episode metadata preload hint only: warms DNS/TLS and the
+            playlist/container metadata near the end of an episode. No
+            autoplay and no media pre-download; skipped on data-saver. */}
+        {nextPreloadUrl && (
+          <video
+            key={nextPreloadUrl}
+            aria-hidden="true"
+            tabIndex={-1}
+            className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"
+            playsInline
+            muted
+            preload="metadata"
+            src={nextPreloadUrl}
+          />
+        )}
 
         {/* Tap zones: single tap toggles chrome, double-tap left/right seeks ±10s */}
         <div className="absolute inset-0 flex">
@@ -937,30 +1401,12 @@ export default function PlayerScreen() {
           }`}
         >
           <div className="pb-safe px-4 pb-3 pt-10">
-            <div className="flex items-center gap-3 text-xs font-medium tabular-nums text-zinc-200">
-              <span className="w-11 text-right">{fmt(time)}</span>
-              <input
-                type="range"
-                aria-label="Seek"
-                min={0}
-                max={duration || 0}
-                step={0.1}
-                value={time}
-                onChange={(e) => {
-                  const v = videoRef.current;
-                  if (!v) return;
-                  pokeChrome();
-                  const next = Number(e.target.value);
-                  v.currentTime = next;
-                  setTime(next);
-                }}
-                style={{
-                  background: `linear-gradient(to right, var(--color-accent) ${progressPct}%, rgb(255 255 255 / 0.22) ${progressPct}%)`,
-                }}
-                className="nuvio-range h-1 flex-1 rounded-full"
-              />
-              <span className="w-11">{fmt(duration)}</span>
-            </div>
+            <SeekBar
+              videoRef={videoRef}
+              seekSignal={seekSignal}
+              onScrubStart={pokeChrome}
+              visible={(chrome || !playing) && !activeSheet}
+            />
 
             <div className="mt-2 flex items-center gap-1">
               <button
@@ -1234,6 +1680,7 @@ export default function PlayerScreen() {
                           key={r}
                           type="button"
                           onClick={() => {
+                            playbackRateRef.current = r;
                             setPlaybackRate(r);
                             if (videoRef.current) videoRef.current.playbackRate = r;
                           }}
@@ -1283,6 +1730,7 @@ export default function PlayerScreen() {
                                   ...current,
                                   url: stream.url,
                                   addonManifestUrl: stream.addonManifestUrl,
+                                  fallbackUrls: stream.fallbackUrls,
                                 });
                                 setActiveSheet(null);
                               }}

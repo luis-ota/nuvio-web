@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 /**
  * Nuvio web prototype — localStorage-backed library store.
@@ -14,6 +14,12 @@ import { useSyncExternalStore } from "react";
  * assumed to exist (SSR/tests) and every read/write is wrapped in
  * try/catch: a corrupt payload degrades to an empty collection, and a
  * quota failure trims history once, then keeps the in-memory state.
+ *
+ * Writes are per-slice and coalesced: a mutation only rewrites the
+ * localStorage keys it changed. Playback progress (saved every ~5s by
+ * the player) is applied in memory immediately but flushed to storage
+ * at most once per coalescing window, and synchronously on pagehide /
+ * visibility-hidden so no graceful exit loses progress.
  */
 
 export const LIBRARY_STORAGE_PREFIX = "nuvio-web.v1." as const;
@@ -48,7 +54,7 @@ export interface ProgressEntry {
   position: number;
   /** Total seconds; 0 = unknown length. */
   duration: number;
-  /** Epoch ms of the last setProgress call. */
+  /** Epoch ms when position/duration/metadata last changed. */
   updatedAt: number;
   /** Display metadata copied in by setProgress, used by Continue Watching. */
   title?: string;
@@ -82,10 +88,35 @@ export interface LibraryExport {
 
 type Listener = () => void;
 
-const EMPTY_STATE: LibraryState = { myList: [], history: [], progress: {} };
-
 let state: LibraryState = loadInitial();
+/**
+ * Cached useSyncExternalStore snapshot: the exact same reference until a
+ * commit replaces state, so getState() can never return a fresh identity
+ * per call (which would loop/re-render on every read).
+ */
+let snapshot: LibraryState = state;
 const listeners = new Set<Listener>();
+
+type Slice = "myList" | "history" | "progress";
+const SLICES: Slice[] = ["myList", "history", "progress"];
+const sliceListeners: Record<Slice, Set<Listener>> = {
+  myList: new Set(),
+  history: new Set(),
+  progress: new Set(),
+};
+
+/** Slices whose in-memory value differs from what is in localStorage. */
+const dirtySlices = new Set<Slice>();
+/** Coalescing window for deferred progress flushes (ms). */
+const PROGRESS_FLUSH_MS = 1500;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Set on pagehide (cleared on pageshow): progress writes flush
+ * synchronously while unloading, so a player pagehide save that runs
+ * after our own pagehide handler is still persisted before the page
+ * goes away.
+ */
+let unloading = false;
 
 // ---------------------------------------------------------------------------
 // Storage helpers (all guarded: missing storage / quota / corrupt JSON)
@@ -113,21 +144,75 @@ function loadKey<T>(key: string, fallback: T): T {
   }
 }
 
-function persist(candidate: LibraryState): boolean {
+function persistSlice(slice: Slice): boolean {
   const storage = getStorage();
   if (!storage) return false;
   try {
-    storage.setItem(STORAGE_KEYS.myList, JSON.stringify(candidate.myList));
-    storage.setItem(STORAGE_KEYS.history, JSON.stringify(candidate.history));
-    storage.setItem(STORAGE_KEYS.progress, JSON.stringify(candidate.progress));
+    storage.setItem(STORAGE_KEYS[slice], JSON.stringify(state[slice]));
     return true;
   } catch (err) {
     // QuotaExceededError (or storage unavailable mid-session). Caller keeps
-    // the in-memory copy, so the session still works; we retry once with a
-    // trimmed history in commit().
-    console.warn("[nuvio library] Failed to persist library:", err);
+    // the in-memory copy, so the session still works; flushPending()
+    // retries once with a trimmed history.
+    console.warn(`[nuvio library] Failed to persist ${slice}:`, err);
     return false;
   }
+}
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
+/**
+ * Synchronously writes every dirty slice (only those slices).
+ * Returns true when the quota fallback trimmed history in memory, so
+ * callers can notify history subscribers. On failure the unwritten
+ * slices stay dirty and are retried on the next flush.
+ */
+function flushPending(): boolean {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (dirtySlices.size === 0) return false;
+  if (!getStorage()) {
+    // Session-only mode (storage blocked/unavailable): nothing can be
+    // persisted, so drop the dirty flags instead of retrying forever.
+    dirtySlices.clear();
+    return false;
+  }
+  let failed = false;
+  for (const slice of [...dirtySlices]) {
+    if (persistSlice(slice)) dirtySlices.delete(slice);
+    else failed = true;
+  }
+  if (!failed || state.history.length === 0) return false;
+  // Quota fallback: history is newest-first, so keep only the newest half
+  // (and retry once). In-memory state matches what was actually saved.
+  state = { ...state, history: state.history.slice(0, Math.ceil(state.history.length / 2)) };
+  snapshot = state;
+  dirtySlices.add("history");
+  for (const slice of [...dirtySlices]) {
+    if (persistSlice(slice)) dirtySlices.delete(slice);
+  }
+  return true;
+}
+
+/**
+ * Coalesce deferred progress writes into one flush per window. The
+ * timer is NOT reset by later ticks, bounding unflushed progress to
+ * PROGRESS_FLUSH_MS of playback (< one 5s player tick).
+ */
+function scheduleFlush(): void {
+  if (flushTimer !== null) return;
+  if (typeof setTimeout === "undefined") {
+    flushPending();
+    return;
+  }
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    if (flushPending()) notify(["history"]);
+  }, PROGRESS_FLUSH_MS);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -207,24 +292,48 @@ function loadInitial(): LibraryState {
 // Core: state commit + subscribe/notify
 // ---------------------------------------------------------------------------
 
-function notify(): void {
+function notify(changed: Slice[]): void {
   listeners.forEach((listener) => listener());
+  for (const slice of changed) {
+    sliceListeners[slice].forEach((listener) => listener());
+  }
 }
 
-function commit(next: LibraryState): void {
-  let toStore = next;
-  if (!persist(toStore) && toStore.history.length > 0) {
-    // Quota fallback: history is newest-first, so keep only the newest half
-    // (and retry once). In-memory state matches what was actually saved.
-    toStore = { ...toStore, history: toStore.history.slice(0, Math.ceil(toStore.history.length / 2)) };
-    persist(toStore);
+function changedSlices(prev: LibraryState, next: LibraryState): Slice[] {
+  const changed: Slice[] = [];
+  for (const slice of SLICES) {
+    if (prev[slice] !== next[slice]) changed.push(slice);
   }
-  state = toStore;
-  notify();
+  return changed;
+}
+
+interface CommitOptions {
+  /** Progress ticks: apply in memory now, persist on the coalesced flush. */
+  deferProgress?: boolean;
+}
+
+function commit(next: LibraryState, options?: CommitOptions): void {
+  const changed = changedSlices(state, next);
+  if (changed.length === 0) return;
+  state = next;
+  snapshot = next;
+  for (const slice of changed) dirtySlices.add(slice);
+  const defer = options?.deferProgress === true && !unloading && !isDocumentHidden();
+  if (defer) {
+    // In-memory state and subscribers update immediately; only the
+    // localStorage write is coalesced. Graceful exits flush
+    // synchronously (pagehide / visibilitychange handlers below), and
+    // while hidden/unloading this branch is skipped entirely.
+    scheduleFlush();
+    notify(changed);
+    return;
+  }
+  if (flushPending() && !changed.includes("history")) changed.push("history");
+  notify(changed);
 }
 
 export function getState(): LibraryState {
-  return state;
+  return snapshot;
 }
 
 /** Subscribe to any library change. Returns an unsubscribe function. */
@@ -235,18 +344,96 @@ export function subscribe(listener: Listener): () => void {
   };
 }
 
+function subscribeToSlice(slice: Slice, listener: Listener): () => void {
+  sliceListeners[slice].add(listener);
+  return () => {
+    sliceListeners[slice].delete(listener);
+  };
+}
+
 /** React hook backed by useSyncExternalStore; re-renders on any mutation. */
 export function useLibrary(): LibraryState {
   return useSyncExternalStore(subscribe, getState, getState);
 }
 
+// Slice hooks: structural sharing keeps each snapshot reference stable
+// until that slice actually changes, so useSyncExternalStore bails out
+// (Object.is) on unrelated mutations instead of re-rendering.
+
+function getMyListSnapshot(): LibraryItem[] {
+  return state.myList;
+}
+
+function subscribeMyList(listener: Listener): () => void {
+  return subscribeToSlice("myList", listener);
+}
+
+/** My List only; does not re-render on history/progress changes. */
+export function useMyList(): LibraryItem[] {
+  return useSyncExternalStore(subscribeMyList, getMyListSnapshot, getMyListSnapshot);
+}
+
+function getHistorySnapshot(): HistoryItem[] {
+  return state.history;
+}
+
+function subscribeHistory(listener: Listener): () => void {
+  return subscribeToSlice("history", listener);
+}
+
+/** History only; does not re-render on myList/progress changes. */
+export function useHistory(): HistoryItem[] {
+  return useSyncExternalStore(subscribeHistory, getHistorySnapshot, getHistorySnapshot);
+}
+
+function getProgressSnapshot(): Record<string, ProgressEntry> {
+  return state.progress;
+}
+
+function subscribeProgress(listener: Listener): () => void {
+  return subscribeToSlice("progress", listener);
+}
+
+/** Progress record only; does not re-render on myList/history changes. */
+export function useProgress(): Record<string, ProgressEntry> {
+  return useSyncExternalStore(subscribeProgress, getProgressSnapshot, getProgressSnapshot);
+}
+
+/** Single progress entry; stable reference unless that entry changes. */
+export function useProgressEntry(id: string): ProgressEntry | undefined {
+  const subscribeEntry = useCallback(
+    (listener: Listener) => subscribeToSlice("progress", listener),
+    [],
+  );
+  const getEntrySnapshot = useCallback(() => state.progress[id], [id]);
+  return useSyncExternalStore(subscribeEntry, getEntrySnapshot, getEntrySnapshot);
+}
+
 // Keep other tabs in sync: a write in one tab reloads the others.
+// Flush first so our own coalesced (not yet persisted) progress is not
+// discarded by the reload; the other tab then reloads our write.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key === null || event.key.startsWith(LIBRARY_STORAGE_PREFIX)) {
+      flushPending();
+      dirtySlices.clear();
       state = loadInitial();
-      notify();
+      snapshot = state;
+      notify(SLICES);
     }
+  });
+  // Graceful exits must not lose the coalesced progress window: flush
+  // synchronously on pagehide and when the page becomes hidden
+  // (backgrounded / tab switched / PWA suspended).
+  window.addEventListener("pagehide", () => {
+    unloading = true;
+    flushPending();
+  });
+  window.addEventListener("pageshow", () => {
+    unloading = false;
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (isDocumentHidden()) flushPending();
   });
 }
 
@@ -316,11 +503,9 @@ export function setProgress(
   meta?: ProgressMeta,
 ): ProgressEntry {
   const previous = state.progress[id];
-  const entry: ProgressEntry = {
-    id,
-    position: Math.max(0, position),
-    duration: Math.max(0, duration),
-    updatedAt: Date.now(),
+  const clampedPosition = Math.max(0, position);
+  const clampedDuration = Math.max(0, duration);
+  const merged = {
     title: meta?.title ?? previous?.title,
     poster: meta?.poster ?? previous?.poster,
     type: meta?.type ?? previous?.type,
@@ -329,7 +514,35 @@ export function setProgress(
     season: meta?.season ?? previous?.season,
     episode: meta?.episode ?? previous?.episode,
   };
-  commit({ ...state, progress: { ...state.progress, [id]: entry } });
+  // No-op tick (e.g. the player's interval firing while paused with an
+  // unchanged position): skip the commit, the subscriber wake-up and
+  // the storage write entirely. updatedAt is intentionally left
+  // unchanged — nothing about playback changed.
+  if (
+    previous &&
+    previous.position === clampedPosition &&
+    previous.duration === clampedDuration &&
+    previous.title === merged.title &&
+    previous.poster === merged.poster &&
+    previous.type === merged.type &&
+    previous.year === merged.year &&
+    previous.metaId === merged.metaId &&
+    previous.season === merged.season &&
+    previous.episode === merged.episode
+  ) {
+    return previous;
+  }
+  const entry: ProgressEntry = {
+    id,
+    position: clampedPosition,
+    duration: clampedDuration,
+    updatedAt: Date.now(),
+    ...merged,
+  };
+  commit(
+    { ...state, progress: { ...state.progress, [id]: entry } },
+    { deferProgress: true },
+  );
   return entry;
 }
 
@@ -340,12 +553,25 @@ export function removeProgress(id: string): void {
   commit({ ...state, progress });
 }
 
+let continueWatchingCache: {
+  progress: Record<string, ProgressEntry>;
+  result: ProgressEntry[];
+} | null = null;
+
 /**
  * In-progress items only: started (position > 0), has a known duration,
  * and not finished (< 95% watched). Sorted most-recently-watched first.
+ * Cached by progress-record identity: repeated calls with an unchanged
+ * record return the same array reference instead of re-filtering/sorting.
  */
 export function getContinueWatching(from: LibraryState = state): ProgressEntry[] {
-  return Object.values(from.progress)
+  if (
+    continueWatchingCache &&
+    continueWatchingCache.progress === from.progress
+  ) {
+    return continueWatchingCache.result;
+  }
+  const result = Object.values(from.progress)
     .filter(
       (entry) =>
         entry.position > 0 &&
@@ -353,6 +579,8 @@ export function getContinueWatching(from: LibraryState = state): ProgressEntry[]
         entry.position / entry.duration < 0.95,
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
+  continueWatchingCache = { progress: from.progress, result };
+  return result;
 }
 
 /** Replaces My List wholesale (used by official-app sync merges). */
@@ -375,11 +603,13 @@ export function replaceHistory(items: HistoryItem[]): void {
 /** Merges remote progress entries, keeping the newest per id by updatedAt. */
 export function applyProgressEntries(entries: ProgressEntry[]): void {
   if (entries.length === 0) return;
-  const next = { ...state.progress };
+  // Copy lazily: a merge that changes nothing must not wake subscribers
+  // or rewrite storage.
+  let next: Record<string, ProgressEntry> | null = null;
   for (const entry of entries) {
-    const current = next[entry.id];
+    const current = (next ?? state.progress)[entry.id];
     if (!current || entry.updatedAt >= current.updatedAt) {
-      next[entry.id] = {
+      const mergedEntry: ProgressEntry = {
         ...entry,
         title: entry.title ?? current?.title,
         poster: entry.poster ?? current?.poster,
@@ -389,9 +619,26 @@ export function applyProgressEntries(entries: ProgressEntry[]): void {
         season: entry.season ?? current?.season,
         episode: entry.episode ?? current?.episode,
       };
+      if (
+        current &&
+        mergedEntry.position === current.position &&
+        mergedEntry.duration === current.duration &&
+        mergedEntry.updatedAt === current.updatedAt &&
+        mergedEntry.title === current.title &&
+        mergedEntry.poster === current.poster &&
+        mergedEntry.type === current.type &&
+        mergedEntry.year === current.year &&
+        mergedEntry.metaId === current.metaId &&
+        mergedEntry.season === current.season &&
+        mergedEntry.episode === current.episode
+      ) {
+        continue;
+      }
+      if (next === null) next = { ...state.progress };
+      next[entry.id] = mergedEntry;
     }
   }
-  commit({ ...state, progress: next });
+  if (next !== null) commit({ ...state, progress: next });
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +646,13 @@ export function applyProgressEntries(entries: ProgressEntry[]): void {
 // ---------------------------------------------------------------------------
 
 export function clearAll(): void {
+  // Cancel any coalesced flush first, otherwise a pending progress
+  // write would resurrect the just-cleared keys.
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  dirtySlices.clear();
   const storage = getStorage();
   if (storage) {
     for (const key of Object.values(STORAGE_KEYS)) {
@@ -409,8 +663,9 @@ export function clearAll(): void {
       }
     }
   }
-  state = { ...EMPTY_STATE };
-  notify();
+  state = { myList: [], history: [], progress: {} };
+  snapshot = state;
+  notify(SLICES);
 }
 
 export function exportJSON(): string {

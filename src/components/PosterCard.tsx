@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { memo, useCallback, useMemo, useState, type MouseEvent } from 'react';
 import { Film, Star } from 'lucide-react';
 
 export interface PosterCardProps {
@@ -13,7 +13,7 @@ export interface PosterCardProps {
   /** Optional extra badge, e.g. "NEW" or "4K", shown top-right. */
   badge?: string;
   /**
-   * Watch progress as a fraction (0–1, preferred) or a percent (1–100).
+   * Watch progress as a fraction (0-1, preferred) or a percent (1-100).
    * The bar is rendered only when this is provided and greater than 0.
    */
   progress?: number;
@@ -30,10 +30,62 @@ const layoutClasses: Record<'rail' | 'grid', string> = {
   grid: 'w-full min-w-0',
 };
 
+// Displayed width per layout, so the browser can pick the smallest adequate
+// srcSet candidate. Rail cards are fixed-width (see layoutClasses). Grid
+// cards sit in `grid-cols-3` (base) / 4 (sm) / 5 (md) / 6 (lg) grids with a
+// px-4 (32px) page gutter and 10px gaps, plus the desktop sidebar offset
+// (76px at md, 208px at lg, per App.tsx).
+const layoutSizes: Record<'rail' | 'grid', string> = {
+  rail: '(min-width: 640px) 148px, 128px',
+  grid:
+    '(min-width: 1024px) calc((100vw - 290px) / 6), ' +
+    '(min-width: 768px) calc((100vw - 148px) / 5), ' +
+    '(min-width: 640px) calc((100vw - 62px) / 4), ' +
+    'calc((100vw - 52px) / 3)',
+};
+
 const baseClassName =
   'group block rounded-[12px] text-left outline-none transition-transform duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)]';
 
-export function PosterCard({
+// Poster URLs arrive raw from user addons (opaque strings) or from this
+// repo's demo/fallback generators, so they are never rewritten by guessing:
+// a srcSet is built only for two strictly anchored CDN shapes, and any
+// other URL renders with its original src untouched.
+// TMDB image CDN (used by real addons, not generated in this repo):
+// /t/p/<standard-size>/<file> serves every standard size for the same
+// underlying poster file, so only the size segment is substituted.
+const TMDB_POSTER_URL_RE =
+  /^https:\/\/image\.tmdb\.org\/t\/p\/(?:w185|w342|w500|w780|original)\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
+// Demo catalog and screen fallbacks: picsum.photos/seed/<seed>/500/750
+// serves the same seeded image at any requested dimensions.
+const PICSUM_SEED_POSTER_URL_RE =
+  /^https:\/\/picsum\.photos\/seed\/([A-Za-z0-9\-._~%]+)\/500\/750$/;
+
+const TMDB_CANDIDATE_WIDTHS = [185, 342, 500, 780] as const;
+const PICSUM_CANDIDATE_WIDTHS = [185, 342, 500] as const;
+
+function buildPosterSrcSet(posterUrl: string): string | undefined {
+  const tmdb = TMDB_POSTER_URL_RE.exec(posterUrl);
+  if (tmdb) {
+    const file = tmdb[1];
+    return TMDB_CANDIDATE_WIDTHS.map(
+      (width) => `https://image.tmdb.org/t/p/w${width}/${file} ${width}w`,
+    ).join(', ');
+  }
+
+  const picsum = PICSUM_SEED_POSTER_URL_RE.exec(posterUrl);
+  if (picsum) {
+    const seed = picsum[1];
+    return PICSUM_CANDIDATE_WIDTHS.map(
+      (width) =>
+        `https://picsum.photos/seed/${seed}/${width}/${Math.round(width * 1.5)} ${width}w`,
+    ).join(', ');
+  }
+
+  return undefined;
+}
+
+function PosterCardInner({
   id,
   title,
   year,
@@ -48,11 +100,27 @@ export function PosterCard({
   className = '',
 }: PosterCardProps) {
   const [imgError, setImgError] = useState(false);
+  // Reset a previous image error when the URL changes (e.g. a library entry
+  // enriched with a real poster after its fallback image failed), without
+  // an extra effect/render pass.
+  const [prevPosterUrl, setPrevPosterUrl] = useState(posterUrl);
+  if (posterUrl !== prevPosterUrl) {
+    setPrevPosterUrl(posterUrl);
+    setImgError(false);
+  }
+
+  // Stable handler; setting imgError replaces the <img> with the fallback
+  // block, so a broken URL can never retrigger onError in a loop.
+  const handleImgError = useCallback(() => setImgError(true), []);
+
+  const srcSet = useMemo(() => buildPosterSrcSet(posterUrl), [posterUrl]);
 
   const progressPercent =
     progress === undefined
       ? undefined
       : Math.min(100, Math.max(0, progress <= 1 ? progress * 100 : progress));
+  const progressWidth =
+    progressPercent !== undefined ? `${progressPercent}%` : undefined;
 
   const content = (
     <>
@@ -60,10 +128,15 @@ export function PosterCard({
         {!imgError && posterUrl ? (
           <img
             src={posterUrl}
+            srcSet={srcSet}
+            sizes={layoutSizes[layout]}
+            width={342}
+            height={513}
             alt={alt ?? `${title} poster`}
             loading="lazy"
             decoding="async"
-            onError={() => setImgError(true)}
+            fetchPriority="low"
+            onError={handleImgError}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 group-active:scale-105"
             draggable={false}
           />
@@ -106,7 +179,7 @@ export function PosterCard({
           >
             <span
               className="block h-full bg-[var(--color-accent)]"
-              style={{ width: `${progressPercent}%` }}
+              style={{ width: progressWidth }}
             />
           </span>
         )}
@@ -149,5 +222,7 @@ export function PosterCard({
     </button>
   );
 }
+
+export const PosterCard = memo(PosterCardInner);
 
 export default PosterCard;

@@ -18,6 +18,7 @@
 html {
   background: var(--color-bg);
   color-scheme: dark;
+  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -38,11 +39,86 @@ body {
   min-height: 100dvh;
 }
 
-/* Official Nuvio frosted-glass surface */
+/* Official Nuvio frosted-glass surface. */
 .nuvio-glass {
-  background: rgb(28 28 30 / 0.72);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  background: rgb(28 28 30 / 0.76);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+/* Cheaper backdrop blurs. Tailwind utilities live in a cascade layer, so
+   these unlayered rules win at equal specificity. Every overridden surface
+   already sits under a mostly opaque background, where the smaller radius
+   cannot be told apart from the stock one. */
+.backdrop-blur-xl {
+  /* Desktop sidebar: its backdrop is the solid page background, and
+     blurring a solid color changes nothing on screen. */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.backdrop-blur-md {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.backdrop-blur-sm {
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+.backdrop-blur-\[2px\] {
+  backdrop-filter: blur(1px);
+  -webkit-backdrop-filter: blur(1px);
+}
+
+/* Only the floating tab bar and the player sheet use shadow-2xl, both over
+   a near-black backdrop where the outer falloff is already invisible. */
+.shadow-2xl {
+  box-shadow: 0 20px 40px -12px rgb(0 0 0 / 0.25);
+}
+
+/* Keep rail and sheet scrollers from chaining scroll (and the rubber-band
+   repaint that comes with it) into the page behind them. */
+[class*="overflow-x-auto"] {
+  overscroll-behavior-x: contain;
+}
+[class*="overflow-y-auto"] {
+  overscroll-behavior-y: contain;
+}
+
+/* Skip layout and paint for offscreen cards in rails and grids. The auto
+   keyword remembers each card's true size after its first render; the
+   length is only the pre-render estimate per breakpoint. */
+.w-\[128px\] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+.group.block.min-w-0.rounded-\[12px\] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 218px;
+}
+.snap-start[class*="w-[240px]"] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+@media (min-width: 640px) {
+  .w-\[128px\] {
+    contain-intrinsic-size: auto 264px;
+  }
+  .group.block.min-w-0.rounded-\[12px\] {
+    contain-intrinsic-size: auto 256px;
+  }
+  .snap-start[class*="w-[240px]"] {
+    contain-intrinsic-size: auto 156px;
+  }
+}
+@media (min-width: 1024px) {
+  .group.block.min-w-0.rounded-\[12px\] {
+    contain-intrinsic-size: auto 240px;
+  }
+}
+@media (min-width: 1280px) {
+  .group.block.min-w-0.rounded-\[12px\] {
+    contain-intrinsic-size: auto 288px;
+  }
 }
 
 /* iOS safe-area helpers (Dynamic Island / notch / home indicator) */
@@ -114,6 +190,26 @@ video::cue {
   color: #fff;
   font-size: 1rem;
   line-height: 1.35;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  /* Solid surfaces instead of live backdrop blurs: cheaper to composite
+     and the low-transparency equivalent of the glass look. */
+  .nuvio-glass {
+    background: rgb(28 28 30 / 0.97);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .backdrop-blur-xl,
+  .backdrop-blur-md,
+  .backdrop-blur-sm,
+  .backdrop-blur-\[2px\] {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .bg-white\/12 {
+    background-color: rgb(38 38 38 / 0.92);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

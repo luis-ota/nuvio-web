@@ -1,15 +1,11 @@
 {
-  "demo": true,
-  "isDemoContent": true,
-  "name": "Nuvio Sample Catalog",
-  "description": "Built-in sample catalog for out-of-the-box playback with zero addons installed. Streams point to public CORS-enabled HLS and MP4 test videos.",
   "catalogs": [
     {
       "type": "movie",
       "id": "demo-movies",
       "name": "Featured Movies",
       "extra": [
-        { "name": "genre", "isRequired": false, "options": ["Animation", "Sci-Fi", "Drama", "Comedy", "Adventure", "Mystery"] }
+        { "name": "genre", "options": ["Animation", "Sci-Fi", "Drama", "Comedy", "Adventure", "Mystery"] }
       ],
       "metas": ["demo:movie-big-buck-bunny", "demo:movie-sintel", "demo:movie-tears-of-steel", "demo:movie-elephants-dream", "demo:movie-starlight-runner", "demo:movie-the-last-lighthouse"]
     },
@@ -18,7 +14,7 @@
       "id": "demo-series",
       "name": "Featured Series",
       "extra": [
-        { "name": "genre", "isRequired": false, "options": ["Documentary", "Comedy", "Mystery", "Sci-Fi", "Drama"] }
+        { "name": "genre", "options": ["Documentary", "Comedy", "Mystery", "Sci-Fi", "Drama"] }
       ],
       "metas": ["demo:series-orbit-and-ocean", "demo:series-paper-cities", "demo:series-night-shift-diner", "demo:series-the-clockwork-garden"]
     },
@@ -26,254 +22,205 @@
       "type": "movie",
       "id": "demo-trending",
       "name": "Trending Now",
-      "extra": [],
       "metas": ["demo:movie-sintel", "demo:series-paper-cities", "demo:movie-big-buck-bunny", "demo:series-orbit-and-ocean", "demo:movie-tears-of-steel"]
     },
     {
       "type": "series",
       "id": "demo-new-release",
       "name": "New Releases",
-      "extra": [],
       "metas": ["demo:movie-the-last-lighthouse", "demo:series-the-clockwork-garden", "demo:movie-starlight-runner", "demo:series-night-shift-diner"]
     }
   ],
   "metas": [
     {
       "id": "demo:movie-big-buck-bunny",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Big Buck Bunny",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-bbb-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-bbb-backdrop/1280/720",
       "year": 2008,
-      "releaseInfo": "2008",
-      "rating": 6.5,
       "imdbRating": "6.5",
       "genres": ["Animation", "Comedy"],
       "description": "A giant rabbit takes revenge on three bullying rodents in this open-license animated short from the Blender Institute.",
       "runtime": "10 min",
       "cast": ["Sacha Goedegebure", "Ton Roosendaal", "Jan Morgenstern"],
-      "director": "Sacha Goedegebure",
       "streams": [
         {
           "name": "HLS 1080p",
-          "title": "Big Buck Bunny — Adaptive HLS Stream",
-          "description": "1080p · HLS · Mux Test Stream",
+          "title": "Big Buck Bunny - Adaptive HLS Stream",
+          "description": "1080p - HLS - Mux Test Stream",
           "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "big-buck-bunny-1080p.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "big-buck-bunny-1080p.m3u8" }
         },
         {
           "name": "HLS + Captions",
-          "title": "Apple BipBop — 16:9 Adaptive HLS",
-          "description": "720p · HLS · Multi-audio & Captions",
+          "title": "Apple BipBop - 16:9 Adaptive HLS",
+          "description": "720p - HLS - Multi-audio & Captions",
           "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "bipbop-16x9.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "bipbop-16x9.m3u8" }
         }
       ]
     },
     {
       "id": "demo:movie-sintel",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Sintel",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-sintel-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-sintel-backdrop/1280/720",
       "year": 2010,
-      "releaseInfo": "2010",
-      "rating": 7.6,
       "imdbRating": "7.6",
       "genres": ["Animation", "Adventure", "Fantasy"],
       "description": "A lone warrior searches snowy wastes for a baby dragon she once rescued in this acclaimed open-source fantasy short.",
       "runtime": "15 min",
       "cast": ["Halina Reijn", "Thom Hoffman", "Colin Levy"],
-      "director": "Colin Levy",
       "streams": [
         {
           "name": "HLS 1080p",
-          "title": "Sintel Sample — Adaptive HLS Stream",
-          "description": "1080p · HLS · Unified Streaming",
+          "title": "Sintel Sample - Adaptive HLS Stream",
+          "description": "1080p - HLS - Unified Streaming",
           "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "sintel-sample-1080p.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "sintel-sample-1080p.m3u8" }
         },
         {
           "name": "HLS + Captions",
-          "title": "Apple BipBop — 16:9 Adaptive HLS",
-          "description": "720p · HLS · Multi-audio & Captions",
+          "title": "Apple BipBop - 16:9 Adaptive HLS",
+          "description": "720p - HLS - Multi-audio & Captions",
           "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "bipbop-16x9.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "bipbop-16x9.m3u8" }
         }
       ]
     },
     {
       "id": "demo:movie-tears-of-steel",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Tears of Steel",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-tos-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-tos-backdrop/1280/720",
       "year": 2012,
-      "releaseInfo": "2012",
-      "rating": 6.2,
       "imdbRating": "6.2",
       "genres": ["Sci-Fi", "Action"],
       "description": "Filmmakers in Amsterdam attempt to rewrite history to save humanity from a technological uprising.",
       "runtime": "12 min",
       "cast": ["Derek de Lint", "Sergio Hasselbaink", "Vanja Rukavina"],
-      "director": "Ian Hubert",
       "streams": [
         {
           "name": "HLS 1080p",
-          "title": "Tears of Steel — Adaptive HLS Stream",
-          "description": "1080p · HLS · Unified Streaming",
+          "title": "Tears of Steel - Adaptive HLS Stream",
+          "description": "1080p - HLS - Unified Streaming",
           "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "tears-of-steel-1080p.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "tears-of-steel-1080p.m3u8" }
         },
         {
           "name": "HLS Mirror",
           "title": "Mux Adaptive HLS Stream",
-          "description": "1080p · HLS · Mux Test Stream",
+          "description": "1080p - HLS - Mux Test Stream",
           "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "tears-of-steel-mirror.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "tears-of-steel-mirror.m3u8" }
         }
       ]
     },
     {
       "id": "demo:movie-elephants-dream",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Elephants Dream",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-ed-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-ed-backdrop/1280/720",
       "year": 2006,
-      "releaseInfo": "2006",
-      "rating": 5.8,
       "imdbRating": "5.8",
       "genres": ["Animation", "Sci-Fi"],
       "description": "Two travelers explore a strange, infinite mechanical world controlled by an enigmatic machine.",
       "runtime": "11 min",
       "cast": ["Tygo Gernandt", "Cas Jansen", "Bassam Kurdali"],
-      "director": "Bassam Kurdali",
       "streams": [
         {
           "name": "HLS 1080p",
-          "title": "Elephants Dream Sample — Adaptive HLS",
-          "description": "1080p · HLS · Mux Test Stream",
+          "title": "Elephants Dream Sample - Adaptive HLS",
+          "description": "1080p - HLS - Mux Test Stream",
           "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "elephants-dream.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "elephants-dream.m3u8" }
         },
         {
           "name": "MP4 Direct",
           "title": "CC0 Direct MP4 Sample",
-          "description": "480p · MP4 · MDN CC0 Sample",
+          "description": "480p - MP4 - MDN CC0 Sample",
           "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-          "quality": "MP4",
-          "behaviorHints": { "filename": "flower-cc0.mp4", "notWebReady": false }
+          "behaviorHints": { "filename": "flower-cc0.mp4" }
         }
       ]
     },
     {
       "id": "demo:movie-starlight-runner",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Starlight Runner",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-starlight-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-starlight-backdrop/1280/720",
       "year": 2026,
-      "releaseInfo": "2026",
-      "rating": 7.1,
       "imdbRating": "7.1",
       "genres": ["Sci-Fi", "Adventure"],
       "description": "A deep-space courier races a dying star's shockwave across outer-rim colonies to deliver a critical archive.",
       "runtime": "1h 48m",
       "cast": ["Elena Vance", "Marcus Cole", "Sora Takahashi"],
-      "director": "Claire Bennett",
       "streams": [
         {
           "name": "HLS 1080p",
-          "title": "Starlight Runner — Adaptive HLS",
-          "description": "1080p · HLS · Unified Streaming",
+          "title": "Starlight Runner - Adaptive HLS",
+          "description": "1080p - HLS - Unified Streaming",
           "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "starlight-runner.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "starlight-runner.m3u8" }
         }
       ]
     },
     {
       "id": "demo:movie-the-last-lighthouse",
-      "demo": true,
-      "isDemoContent": true,
       "name": "The Last Lighthouse",
       "type": "movie",
       "poster": "https://picsum.photos/seed/nuvio-demo-lighthouse-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-lighthouse-backdrop/1280/720",
       "year": 2025,
-      "releaseInfo": "2025",
-      "rating": 8.0,
       "imdbRating": "8.0",
       "genres": ["Drama", "Mystery"],
       "description": "The final keeper of a decommissioned coastal lighthouse receives a radio signal from a ship lost decades ago.",
       "runtime": "1h 54m",
       "cast": ["Arthur Pendelton", "Nora Lindqvist", "David Reyes"],
-      "director": "Henrik Solberg",
       "streams": [
         {
           "name": "HLS + Captions",
-          "title": "The Last Lighthouse — Adaptive HLS",
-          "description": "720p · HLS · Multi-audio & Captions",
+          "title": "The Last Lighthouse - Adaptive HLS",
+          "description": "720p - HLS - Multi-audio & Captions",
           "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
-          "quality": "HLS",
-          "behaviorHints": { "filename": "the-last-lighthouse.m3u8", "notWebReady": false }
+          "behaviorHints": { "filename": "the-last-lighthouse.m3u8" }
         },
         {
           "name": "MP4 Direct",
           "title": "CC0 Direct MP4 Sample",
-          "description": "480p · MP4 · MDN CC0 Sample",
+          "description": "480p - MP4 - MDN CC0 Sample",
           "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-          "quality": "MP4",
-          "behaviorHints": { "filename": "flower-cc0.mp4", "notWebReady": false }
+          "behaviorHints": { "filename": "flower-cc0.mp4" }
         }
       ]
     },
     {
       "id": "demo:series-orbit-and-ocean",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Orbit and Ocean",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-orbit-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-orbit-backdrop/1280/720",
       "year": 2026,
-      "releaseInfo": "2026",
-      "rating": 8.4,
       "imdbRating": "8.4",
       "genres": ["Documentary", "Sci-Fi"],
       "description": "A documentary series pairing low-Earth orbital stations with deep-sea research crews studying Earth's extremes.",
       "runtime": "45 min",
       "cast": ["Dr. Maya Lin", "Cmdr. Alexei Volkov", "Samira Haddad"],
-      "director": "Julian Mercer",
       "videos": [
         {
           "id": "demo:series-orbit-and-ocean:1:1",
           "title": "First Signal",
           "season": 1,
           "episode": 1,
-          "released": "2026-01-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-orbit-s1e1/640/360",
           "overview": "Telemetry from a newly deployed ocean buoy aligns with an orbital sensor pass.",
           "streams": [
-            { "name": "HLS 1080p", "title": "Orbit and Ocean S01E01 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "orbit-ocean-s01e01.m3u8", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Orbit and Ocean S01E01 - Adaptive HLS", "description": "1080p - HLS - Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "behaviorHints": { "filename": "orbit-ocean-s01e01.m3u8" } }
           ]
         },
         {
@@ -281,11 +228,10 @@
           "title": "Deep Water",
           "season": 1,
           "episode": 2,
-          "released": "2026-01-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-orbit-s1e2/640/360",
           "overview": "Submersible teams descend to the Mariana ridge while orbital cameras track surface currents.",
           "streams": [
-            { "name": "HLS 1080p", "title": "Orbit and Ocean S01E02 — Adaptive HLS", "description": "1080p · HLS · Unified Streaming", "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8", "quality": "HLS", "behaviorHints": { "filename": "orbit-ocean-s01e02.m3u8", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Orbit and Ocean S01E02 - Adaptive HLS", "description": "1080p - HLS - Unified Streaming", "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8", "behaviorHints": { "filename": "orbit-ocean-s01e02.m3u8" } }
           ]
         },
         {
@@ -293,44 +239,36 @@
           "title": "Return Window",
           "season": 1,
           "episode": 3,
-          "released": "2026-01-15T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-orbit-s1e3/640/360",
           "overview": "Both expeditions race a narrowing weather window to recover their data capsules.",
           "streams": [
-            { "name": "HLS + Captions", "title": "Orbit and Ocean S01E03 — Apple HLS", "description": "720p · HLS · Multi-audio & Captions", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "quality": "HLS", "behaviorHints": { "filename": "orbit-ocean-s01e03.m3u8", "notWebReady": false } }
+            { "name": "HLS + Captions", "title": "Orbit and Ocean S01E03 - Apple HLS", "description": "720p - HLS - Multi-audio & Captions", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "behaviorHints": { "filename": "orbit-ocean-s01e03.m3u8" } }
           ]
         }
-      ],
-      "streams": []
+      ]
     },
     {
       "id": "demo:series-paper-cities",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Paper Cities",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-paper-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-paper-backdrop/1280/720",
       "year": 2025,
-      "releaseInfo": "2025",
-      "rating": 7.8,
       "imdbRating": "7.8",
       "genres": ["Comedy", "Drama"],
       "description": "Four architecture students build miniature cities on their apartment table and let real-life rivalries spill into zoning.",
       "runtime": "30 min",
       "cast": ["Leo Park", "Chloe Rivera", "Noah Goldstein"],
-      "director": "Hannah Brooks",
       "videos": [
         {
           "id": "demo:series-paper-cities:1:1",
           "title": "Groundbreaking",
           "season": 1,
           "episode": 1,
-          "released": "2025-06-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-paper-s1e1/640/360",
           "overview": "A simple cardboard bridge sparks a neighborhood referendum.",
           "streams": [
-            { "name": "HLS 1080p", "title": "Paper Cities S01E01 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "paper-cities-s01e01.m3u8", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Paper Cities S01E01 - Adaptive HLS", "description": "1080p - HLS - Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "behaviorHints": { "filename": "paper-cities-s01e01.m3u8" } }
           ]
         },
         {
@@ -338,44 +276,36 @@
           "title": "Rush Hour",
           "season": 1,
           "episode": 2,
-          "released": "2025-06-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-paper-s1e2/640/360",
           "overview": "A miniature tram line threatens the kitchen coffee corner.",
           "streams": [
-            { "name": "MP4 Direct", "title": "Paper Cities S01E02 — Direct MP4", "description": "480p · MP4 · MDN CC0 Sample", "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", "quality": "MP4", "behaviorHints": { "filename": "paper-cities-s01e02.mp4", "notWebReady": false } }
+            { "name": "MP4 Direct", "title": "Paper Cities S01E02 - Direct MP4", "description": "480p - MP4 - MDN CC0 Sample", "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", "behaviorHints": { "filename": "paper-cities-s01e02.mp4" } }
           ]
         }
-      ],
-      "streams": []
+      ]
     },
     {
       "id": "demo:series-night-shift-diner",
-      "demo": true,
-      "isDemoContent": true,
       "name": "Night Shift Diner",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-diner-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-diner-backdrop/1280/720",
       "year": 2026,
-      "releaseInfo": "2026",
-      "rating": 8.1,
       "imdbRating": "8.1",
       "genres": ["Mystery", "Drama"],
       "description": "Every midnight customer at a highway 24-hour diner arrives with a secret and leaves behind a clue.",
       "runtime": "42 min",
       "cast": ["Clara Navarro", "Owen Price", "Victor Kestrel"],
-      "director": "Martin Vance",
       "videos": [
         {
           "id": "demo:series-night-shift-diner:1:1",
           "title": "Open All Night",
           "season": 1,
           "episode": 1,
-          "released": "2026-02-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-diner-s1e1/640/360",
           "overview": "A stranger leaves a brass key inside a coffee saucer before vanishing into the fog.",
           "streams": [
-            { "name": "HLS 1080p", "title": "Night Shift Diner S01E01 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "night-shift-s01e01.m3u8", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "Night Shift Diner S01E01 - Adaptive HLS", "description": "1080p - HLS - Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "behaviorHints": { "filename": "night-shift-s01e01.m3u8" } }
           ]
         },
         {
@@ -383,44 +313,36 @@
           "title": "The Regular",
           "season": 1,
           "episode": 2,
-          "released": "2026-02-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-diner-s1e2/640/360",
           "overview": "A truck driver recognizes the key's engraving from a closed mine upstate.",
           "streams": [
-            { "name": "HLS + Captions", "title": "Night Shift Diner S01E02 — Apple HLS", "description": "720p · HLS · Multi-audio & Captions", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "quality": "HLS", "behaviorHints": { "filename": "night-shift-s01e02.m3u8", "notWebReady": false } }
+            { "name": "HLS + Captions", "title": "Night Shift Diner S01E02 - Apple HLS", "description": "720p - HLS - Multi-audio & Captions", "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8", "behaviorHints": { "filename": "night-shift-s01e02.m3u8" } }
           ]
         }
-      ],
-      "streams": []
+      ]
     },
     {
       "id": "demo:series-the-clockwork-garden",
-      "demo": true,
-      "isDemoContent": true,
       "name": "The Clockwork Garden",
       "type": "series",
       "poster": "https://picsum.photos/seed/nuvio-demo-clockwork-poster/500/750",
       "background": "https://picsum.photos/seed/nuvio-demo-clockwork-backdrop/1280/720",
       "year": 2024,
-      "releaseInfo": "2024",
-      "rating": 7.4,
       "imdbRating": "7.4",
       "genres": ["Sci-Fi", "Mystery"],
       "description": "A botanist inherits a glasshouse where rare plants bloom one minute before local events unfold.",
       "runtime": "48 min",
       "cast": ["Iris Thorne", "Gabriel Finch", "Miriam Cole"],
-      "director": "Evelyn Cho",
       "videos": [
         {
           "id": "demo:series-the-clockwork-garden:1:1",
           "title": "Spring Mechanism",
           "season": 1,
           "episode": 1,
-          "released": "2024-03-01T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-clockwork-s1e1/640/360",
           "overview": "Iris catalogs a brass-rooted fern that opens sixty seconds before a power outage.",
           "streams": [
-            { "name": "HLS 1080p", "title": "The Clockwork Garden S01E01 — Adaptive HLS", "description": "1080p · HLS · Unified Streaming", "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8", "quality": "HLS", "behaviorHints": { "filename": "clockwork-s01e01.m3u8", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "The Clockwork Garden S01E01 - Adaptive HLS", "description": "1080p - HLS - Unified Streaming", "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8", "behaviorHints": { "filename": "clockwork-s01e01.m3u8" } }
           ]
         },
         {
@@ -428,15 +350,13 @@
           "title": "Gears in Bloom",
           "season": 1,
           "episode": 2,
-          "released": "2024-03-08T00:00:00.000Z",
           "thumbnail": "https://picsum.photos/seed/nuvio-demo-clockwork-s1e2/640/360",
           "overview": "The conservatory's ledger reveals another greenhouse hidden beneath the city.",
           "streams": [
-            { "name": "HLS 1080p", "title": "The Clockwork Garden S01E02 — Adaptive HLS", "description": "1080p · HLS · Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "quality": "HLS", "behaviorHints": { "filename": "clockwork-s01e02.m3u8", "notWebReady": false } }
+            { "name": "HLS 1080p", "title": "The Clockwork Garden S01E02 - Adaptive HLS", "description": "1080p - HLS - Mux Test Stream", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "behaviorHints": { "filename": "clockwork-s01e02.m3u8" } }
           ]
         }
-      ],
-      "streams": []
+      ]
     }
   ]
 }

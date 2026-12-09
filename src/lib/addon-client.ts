@@ -9,13 +9,29 @@ import type {
 /* Addon client.
    - Direct fetch by default; an optional user-configured CORS proxy
      template ("{url}" placeholder or prefix) can be set in Settings.
-   - Every request has an 8s timeout so one slow/broken addon can never
-     block the home screen (see specs/14 + specs/25).
+   - Every attempt has an 8s timeout so one slow/broken addon can never
+     block the home screen (see specs/14 + specs/25); with proxies the
+     whole fallback chain is capped by TOTAL_FETCH_BUDGET_MS instead of
+     spending a full timeout per candidate.
+   - Concurrent identical requests share one in-flight fetch, and
+     manifests/catalogs/meta/subtitles are cached briefly in memory
+     (see TTLs below). Streams are never TTL-cached: debrid URLs expire.
    - URLs are validated: https only, except http://localhost for dev.
      Addon URLs may carry user credentials (e.g. debrid keys in the
-     config path) — never log them (see specs/29). */
+     config path) - never log them (see specs/29). */
 
 export const ADDON_TIMEOUT_MS = 8000;
+/** Worst-case wall time for one request including proxy fallbacks. */
+const TOTAL_FETCH_BUDGET_MS = 16000;
+/** Manifests change rarely mid-session; a long TTL removes repeat installs/syncs. */
+const MANIFEST_TTL_MS = 10 * 60 * 1000;
+/** Trending/top lists move on a minutes-to-hours scale; 60s covers back-nav and re-renders. */
+const CATALOG_TTL_MS = 60000;
+/** Synopsis/episode lists are effectively static over 2 minutes. */
+const META_TTL_MS = 120000;
+/** Subtitle lists for a given video do not change minute to minute. */
+const SUBTITLES_TTL_MS = 120000;
+const MAX_CACHE_ENTRIES = 200;
 const PROXY_KEY = 'nuvio-web.v1.proxyTemplate';
 const STREAMING_SERVER_KEY = 'nuvio-web.v1.streamingServerUrl';
 const STREAMING_FALLBACKS_KEY = 'nuvio-web.v1.streamingServerFallbacks';
@@ -287,11 +303,9 @@ function applyProxyTemplate(url: string, template: string): string {
     : `${template.replace(/\/$/, '')}/${url}`;
 }
 
-async function fetchAttempt<T>(targetUrl: string, signal?: AbortSignal): Promise<T> {
+async function fetchAttempt<T>(targetUrl: string, timeoutMs: number): Promise<T> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), ADDON_TIMEOUT_MS);
-  const onAbort = () => controller.abort();
-  signal?.addEventListener('abort', onAbort);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(targetUrl, {
       signal: controller.signal,
@@ -300,10 +314,11 @@ async function fetchAttempt<T>(targetUrl: string, signal?: AbortSignal): Promise
     if (!response.ok) {
       throw new Error(`Addon request failed (${response.status}).`);
     }
+    // Timer stays armed during body download/parse, so a trickling large
+    // catalog is bounded by the same per-attempt timeout.
     return (await response.json()) as T;
   } finally {
     window.clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -324,21 +339,29 @@ function formatReachabilityError(url: string): Error {
   );
 }
 
-async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function fetchJsonWithFallbacks<T>(url: string): Promise<T> {
   const templates = parseProxyTemplates();
   const candidates = [url, ...templates.map((t) => applyProxyTemplate(url, t))];
+  // The direct attempt keeps the full single-attempt timeout. Later
+  // attempts fairly share whatever budget remains, so a direct attempt
+  // that fails fast (e.g. DNS) leaves generous proxy time, while one
+  // that burns the full 8s timeout cannot stretch the chain to 32s.
+  const deadline = performance.now() + TOTAL_FETCH_BUDGET_MS;
   let lastError: unknown;
 
-  for (const targetUrl of candidates) {
-    if (signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
+  for (let i = 0; i < candidates.length; i++) {
+    const remainingMs = deadline - performance.now();
+    if (remainingMs <= 0) break;
+    const fairShareMs = Math.ceil(remainingMs / (candidates.length - i));
+    const timeoutMs =
+      i === 0
+        ? Math.min(ADDON_TIMEOUT_MS, remainingMs)
+        : Math.min(ADDON_TIMEOUT_MS, fairShareMs, remainingMs);
     try {
-      return await fetchAttempt<T>(targetUrl, signal);
+      return await fetchAttempt<T>(candidates[i], timeoutMs);
     } catch (err) {
       lastError = err;
-      // Only fall back to proxy templates on network/CORS/timeout errors, not HTTP 4xx/5xx or caller abort.
-      if (signal?.aborted) throw err;
+      // Only fall back to proxy templates on network/CORS/timeout errors, not HTTP 4xx/5xx.
       const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       const isNetwork = err instanceof TypeError;
       if (!isTimeout && !isNetwork) {
@@ -356,12 +379,120 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   throw lastError instanceof Error ? lastError : new Error('Addon request failed.');
 }
 
-export async function fetchManifest(manifestUrl: string): Promise<Manifest> {
-  const manifest = await fetchJson<Manifest>(manifestUrl);
-  if (!manifest || typeof manifest.name !== 'string') {
-    throw new Error('That URL did not return a valid addon manifest.');
+interface CacheEntry {
+  value: unknown;
+  expiresAt: number;
+}
+
+const ttlCache = new Map<string, CacheEntry>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+function readCache<T>(key: string): T | undefined {
+  const entry = ttlCache.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    ttlCache.delete(key);
+    return undefined;
   }
-  return manifest;
+  return entry.value as T;
+}
+
+function writeCache(key: string, value: unknown, ttlMs: number): void {
+  const now = Date.now();
+  // Re-insert so eviction order reflects latest write, and drop expired
+  // entries so the bound applies to live data only.
+  ttlCache.delete(key);
+  for (const [k, entry] of ttlCache) {
+    if (entry.expiresAt <= now) ttlCache.delete(k);
+  }
+  ttlCache.set(key, { value, expiresAt: now + ttlMs });
+  while (ttlCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = ttlCache.keys().next().value;
+    if (oldest === undefined) break;
+    ttlCache.delete(oldest);
+  }
+}
+
+/**
+ * Await a shared request but let this caller detach early on abort.
+ * The underlying fetch is deliberately signal-agnostic so one screen
+ * unmounting cannot cancel the same URL still needed by another.
+ */
+function withCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
+ * Cache-first, coalesced JSON fetch. Cache/dedupe keys are the URL
+ * (plus a resource-kind prefix for the TTL cache). Only successful
+ * producer results are cached; failures propagate and are never stored.
+ */
+function requestJson<T>(options: {
+  url: string;
+  cacheKey: string;
+  ttlMs: number | null;
+  signal?: AbortSignal;
+  produce?: () => Promise<T>;
+}): Promise<T> {
+  const { url, cacheKey, ttlMs, signal } = options;
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  if (ttlMs !== null) {
+    const cached = readCache<T>(cacheKey);
+    if (cached !== undefined) {
+      return withCallerSignal(Promise.resolve(cached), signal);
+    }
+  }
+
+  let pending = inFlightRequests.get(url) as Promise<T> | undefined;
+  if (!pending) {
+    const produce = options.produce ?? (() => fetchJsonWithFallbacks<T>(url));
+    pending = produce().then((value) => {
+      if (ttlMs !== null) writeCache(cacheKey, value, ttlMs);
+      return value;
+    });
+    inFlightRequests.set(url, pending);
+    const cleanup = () => {
+      if (inFlightRequests.get(url) === pending) inFlightRequests.delete(url);
+    };
+    pending.then(cleanup, cleanup);
+  }
+  return withCallerSignal(pending, signal);
+}
+
+export async function fetchManifest(manifestUrl: string): Promise<Manifest> {
+  const manifest = await requestJson<Manifest>({
+    url: manifestUrl,
+    cacheKey: `manifest:${manifestUrl}`,
+    ttlMs: MANIFEST_TTL_MS,
+    produce: async () => {
+      const fetched = await fetchJsonWithFallbacks<Manifest>(manifestUrl);
+      if (!fetched || typeof fetched.name !== 'string') {
+        throw new Error('That URL did not return a valid addon manifest.');
+      }
+      return fetched;
+    },
+  });
+  // Shallow copy so callers cannot mutate the cached manifest.
+  return { ...manifest };
 }
 
 function extraSegment(extra?: Record<string, string>): string {
@@ -380,8 +511,14 @@ export async function fetchCatalog(
   signal?: AbortSignal,
 ): Promise<CatalogMetaPreview[]> {
   const url = `${addonBase(manifestUrl)}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${extraSegment(extra)}.json`;
-  const data = await fetchJson<{ metas?: CatalogMetaPreview[] }>(url, signal);
-  return Array.isArray(data.metas) ? data.metas : [];
+  const data = await requestJson<{ metas?: CatalogMetaPreview[] }>({
+    url,
+    cacheKey: `catalog:${url}`,
+    ttlMs: CATALOG_TTL_MS,
+    signal,
+  });
+  // Copy so callers cannot mutate the cached array.
+  return Array.isArray(data.metas) ? [...data.metas] : [];
 }
 
 export async function fetchMeta(
@@ -391,9 +528,19 @@ export async function fetchMeta(
   signal?: AbortSignal,
 ): Promise<Meta> {
   const url = `${addonBase(manifestUrl)}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
-  const data = await fetchJson<{ meta: Meta }>(url, signal);
-  if (!data.meta) throw new Error('This addon returned no details for that title.');
-  return data.meta;
+  const meta = await requestJson<Meta>({
+    url,
+    cacheKey: `meta:${url}`,
+    ttlMs: META_TTL_MS,
+    signal,
+    produce: async () => {
+      const data = await fetchJsonWithFallbacks<{ meta: Meta }>(url);
+      if (!data?.meta) throw new Error('This addon returned no details for that title.');
+      return data.meta;
+    },
+  });
+  // Shallow copy so callers cannot mutate the cached meta.
+  return { ...meta };
 }
 
 export async function fetchStreams(
@@ -403,8 +550,15 @@ export async function fetchStreams(
   signal?: AbortSignal,
 ): Promise<Stream[]> {
   const url = `${addonBase(manifestUrl)}/stream/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
-  const data = await fetchJson<{ streams?: Stream[] }>(url, signal);
-  return Array.isArray(data.streams) ? data.streams : [];
+  // No TTL cache: stream/debrid URLs expire quickly and torrent health
+  // churns. In-flight dedupe still coalesces simultaneous callers.
+  const data = await requestJson<{ streams?: Stream[] }>({
+    url,
+    cacheKey: `stream:${url}`,
+    ttlMs: null,
+    signal,
+  });
+  return Array.isArray(data.streams) ? [...data.streams] : [];
 }
 
 export async function fetchSubtitles(
@@ -414,8 +568,14 @@ export async function fetchSubtitles(
   signal?: AbortSignal,
 ): Promise<AddonSubtitle[]> {
   const url = `${addonBase(manifestUrl)}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
-  const data = await fetchJson<{ subtitles?: AddonSubtitle[] }>(url, signal);
-  return Array.isArray(data.subtitles) ? data.subtitles : [];
+  const data = await requestJson<{ subtitles?: AddonSubtitle[] }>({
+    url,
+    cacheKey: `subtitles:${url}`,
+    ttlMs: SUBTITLES_TTL_MS,
+    signal,
+  });
+  // Copy so callers cannot mutate the cached array.
+  return Array.isArray(data.subtitles) ? [...data.subtitles] : [];
 }
 
 /** Is this stream playable directly in a browser (http(s) file/HLS URL)? */

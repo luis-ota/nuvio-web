@@ -11,12 +11,13 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: instabox-medium
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,8 +45,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules/.tmp
-          key: ${{ runner.os }}-tsbuildinfo-${{ github.sha }}
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('bun.lock', 'tsconfig*.json') }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-tsbuildinfo-${{ hashFiles('bun.lock', 'tsconfig*.json') }}-
             ${{ runner.os }}-tsbuildinfo-
 
       - name: Typecheck and build in parallel
@@ -63,6 +65,7 @@ jobs:
   deploy:
     needs: build
     runs-on: instabox-medium
+    timeout-minutes: 5
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

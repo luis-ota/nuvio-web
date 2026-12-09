@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { Compass, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { PosterCard } from '../components/PosterCard';
 import { fetchCatalog } from '../lib/addon-client';
@@ -6,6 +14,37 @@ import { useAddons } from '../lib/addon-store';
 import { DEMO_CATALOGS, getDemoMetas } from '../lib/demo';
 import { metaPath, navigate } from '../lib/nav';
 import type { CatalogMetaPreview } from '../lib/types';
+
+const PAGE_SIZE = 20;
+const REVEAL_STEP = 36;
+const CACHE_MAX_PAGES = 60;
+const CARD_VISIBILITY_CLASS =
+  '[content-visibility:auto] [contain-intrinsic-size:auto_260px]';
+
+const MemoPosterCard = memo(PosterCard);
+
+interface CacheEntry {
+  metas: CatalogMetaPreview[];
+  hasMore: boolean;
+}
+
+function dedupeById(
+  metas: CatalogMetaPreview[],
+  seen: Set<string>,
+): CatalogMetaPreview[] {
+  const fresh: CatalogMetaPreview[] = [];
+  for (const meta of metas) {
+    if (!seen.has(meta.id)) {
+      seen.add(meta.id);
+      fresh.push(meta);
+    }
+  }
+  return fresh;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
 
 interface CatalogOption {
   key: string;
@@ -26,6 +65,23 @@ export default function DiscoverScreen({ catKey }: { catKey?: string }) {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectedGenre, setSelectedGenre] = useState<string>('');
+  const [visibleCount, setVisibleCount] = useState(REVEAL_STEP);
+
+  const cacheRef = useRef<Map<string, CacheEntry>>(new Map());
+  const abortRef = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
+  const nextSkipRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const activeRef = useRef<{ option: CatalogOption; genre: string } | null>(null);
+  const itemsRef = useRef<CatalogMetaPreview[]>([]);
+  const visibleCountRef = useRef(REVEAL_STEP);
+  const hasMoreRef = useRef(false);
+  const metaTypeRef = useRef<Map<string, string>>(new Map());
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  itemsRef.current = items;
+  visibleCountRef.current = visibleCount;
+  hasMoreRef.current = hasMore;
 
   const options = useMemo<CatalogOption[]>(() => {
     const out: CatalogOption[] = [];
@@ -96,69 +152,203 @@ export default function DiscoverScreen({ catKey }: { catKey?: string }) {
       ? selectedGenre
       : '';
 
-  const load = useCallback(
-    async (option: CatalogOption, skip: number, genre: string) => {
-      if (option.isDemo) {
-        const metas = getDemoMetas(option.catalogId, genre || undefined);
-        setItems(skip === 0 ? metas : metas.slice(skip));
-        setHasMore(false);
-        return;
+  const handleSelect = useCallback((_event: ReactMouseEvent, id?: string) => {
+    if (!id) return;
+    const type =
+      metaTypeRef.current.get(id) ?? activeRef.current?.option.type ?? 'movie';
+    navigate(metaPath(type, id));
+  }, []);
+
+  useEffect(() => {
+    const map = new Map<string, string>();
+    for (const meta of items) {
+      if (meta.type) map.set(meta.id, meta.type);
+    }
+    metaTypeRef.current = map;
+  }, [items]);
+
+  const fetchPage = useCallback(
+    async (
+      option: CatalogOption,
+      skip: number,
+      genre: string,
+      signal: AbortSignal,
+      force: boolean,
+    ): Promise<CacheEntry> => {
+      const key = `${option.key}|${genre}|${skip}`;
+      if (!force) {
+        const hit = cacheRef.current.get(key);
+        if (hit) {
+          cacheRef.current.delete(key);
+          cacheRef.current.set(key, hit);
+          return hit;
+        }
       }
-      const extra: Record<string, string> = {};
-      if (skip > 0) extra.skip = String(skip);
-      if (genre) extra.genre = genre;
-      const metas = await fetchCatalog(
-        option.addonManifestUrl ?? '',
-        option.type,
-        option.catalogId,
-        Object.keys(extra).length > 0 ? extra : undefined,
-      );
-      setItems((prev) => (skip === 0 ? metas : [...prev, ...metas]));
-      setHasMore(metas.length >= 20);
+      let entry: CacheEntry;
+      if (option.isDemo) {
+        const all = getDemoMetas(option.catalogId, genre || undefined);
+        entry = { metas: all.slice(skip), hasMore: false };
+      } else {
+        const extra: Record<string, string> = {};
+        if (skip > 0) extra.skip = String(skip);
+        if (genre) extra.genre = genre;
+        const metas = await fetchCatalog(
+          option.addonManifestUrl ?? '',
+          option.type,
+          option.catalogId,
+          Object.keys(extra).length > 0 ? extra : undefined,
+          signal,
+        );
+        entry = { metas, hasMore: metas.length >= PAGE_SIZE };
+      }
+      cacheRef.current.delete(key);
+      cacheRef.current.set(key, entry);
+      while (cacheRef.current.size > CACHE_MAX_PAGES) {
+        const oldest = cacheRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        cacheRef.current.delete(oldest);
+      }
+      return entry;
     },
     [],
   );
 
+  const applyFirstPage = useCallback(
+    async (option: CatalogOption, genre: string, force: boolean) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++seqRef.current;
+      const isCurrent = () =>
+        seqRef.current === seq && !controller.signal.aborted;
+      activeRef.current = { option, genre };
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+
+      const cacheKey = `${option.key}|${genre}|0`;
+      const cached = force ? undefined : cacheRef.current.get(cacheKey);
+      if (cached) {
+        cacheRef.current.delete(cacheKey);
+        cacheRef.current.set(cacheKey, cached);
+        nextSkipRef.current = cached.metas.length;
+        setItems(dedupeById(cached.metas, new Set()));
+        setHasMore(cached.hasMore);
+        setVisibleCount(REVEAL_STEP);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+      setItems([]);
+      setHasMore(false);
+      setVisibleCount(REVEAL_STEP);
+      nextSkipRef.current = 0;
+      try {
+        const entry = await fetchPage(option, 0, genre, controller.signal, force);
+        if (!isCurrent()) return;
+        nextSkipRef.current = entry.metas.length;
+        setItems(dedupeById(entry.metas, new Set()));
+        setHasMore(entry.hasMore);
+        setVisibleCount(REVEAL_STEP);
+      } catch (err) {
+        if (!isCurrent() || isAbortError(err)) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load this catalog. Try again in a moment.',
+        );
+      } finally {
+        if (seqRef.current === seq) setLoading(false);
+      }
+    },
+    [fetchPage],
+  );
+
   useEffect(() => {
     if (!selected) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setItems([]);
+    activeRef.current = { option: selected, genre: activeGenre };
     try {
       localStorage.setItem('nuvio-web.v1.lastCatalog', selected.key);
     } catch {
       /* ignore */
     }
-    load(selected, 0, activeGenre)
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Could not load this catalog. Try again in a moment.',
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    void applyFirstPage(selected, activeGenre, false);
     return () => {
-      cancelled = true;
+      abortRef.current?.abort();
     };
-  }, [selected, activeGenre, load]);
+  }, [selected, activeGenre, applyFirstPage]);
 
-  const loadMore = async () => {
-    if (!selected || loadingMore) return;
+  const loadMore = useCallback(async () => {
+    const active = activeRef.current;
+    if (!active || loadingMoreRef.current) return;
+    if (visibleCountRef.current < itemsRef.current.length) {
+      setVisibleCount((v) =>
+        Math.min(itemsRef.current.length, v + REVEAL_STEP),
+      );
+      return;
+    }
+    if (!hasMoreRef.current) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = seqRef.current;
+    const skip = nextSkipRef.current;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      await load(selected, items.length, activeGenre);
-    } catch {
+      const entry = await fetchPage(
+        active.option,
+        skip,
+        active.genre,
+        controller.signal,
+        false,
+      );
+      if (controller.signal.aborted || seqRef.current !== seq) return;
+      const seen = new Set(itemsRef.current.map((m) => m.id));
+      const fresh = dedupeById(entry.metas, seen);
+      nextSkipRef.current = skip + entry.metas.length;
+      if (fresh.length > 0) {
+        setItems((prev) => [...prev, ...fresh]);
+      }
+      setHasMore(entry.hasMore);
+      setVisibleCount((v) => v + fresh.length);
+    } catch (err) {
+      if (controller.signal.aborted || seqRef.current !== seq || isAbortError(err)) {
+        return;
+      }
       setHasMore(false);
     } finally {
-      setLoadingMore(false);
+      if (seqRef.current === seq) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
-  };
+  }, [fetchPage]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || loading) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        if (visibleCount < items.length) {
+          setVisibleCount((v) => Math.min(items.length, v + REVEAL_STEP));
+        } else if (hasMore && !loadingMore) {
+          void loadMore();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, loadingMore, hasMore, visibleCount, items.length, loadMore]);
+
+  const visibleItems = useMemo(
+    () => items.slice(0, visibleCount),
+    [items, visibleCount],
+  );
 
   return (
     <main className="px-4 pb-8 pt-safe">
@@ -267,7 +457,9 @@ export default function DiscoverScreen({ catKey }: { catKey?: string }) {
           <p className="mt-1 text-sm text-[var(--color-dim)]">{error}</p>
           <button
             type="button"
-            onClick={() => selected && void load(selected, 0, activeGenre)}
+            onClick={() =>
+              selected && void applyFirstPage(selected, activeGenre, true)
+            }
             className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-ink)]"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -284,9 +476,10 @@ export default function DiscoverScreen({ catKey }: { catKey?: string }) {
 
       {!loading && items.length > 0 && (
         <div className="mt-5 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
-          {items.map((meta) => (
-            <PosterCard
-              key={`${selectedKey}|${meta.id}`}
+          {visibleItems.map((meta) => (
+            <MemoPosterCard
+              key={`${selectedKey}|${activeGenre}|${meta.id}`}
+              className={CARD_VISIBILITY_CLASS}
               id={meta.id}
               layout="grid"
               title={meta.name}
@@ -296,15 +489,19 @@ export default function DiscoverScreen({ catKey }: { catKey?: string }) {
                 `https://picsum.photos/seed/${encodeURIComponent(meta.id)}/500/750`
               }
               rating={meta.imdbRating ?? meta.rating}
-              onSelect={() =>
-                navigate(metaPath(meta.type || selected?.type || 'movie', meta.id))
-              }
+              onSelect={handleSelect}
             />
           ))}
         </div>
       )}
 
-      {hasMore && !loading && (
+      {!loading && items.length > 0 && (
+        <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+      )}
+
+      {!loading &&
+        items.length > 0 &&
+        (hasMore || visibleCount < items.length) && (
         <button
           type="button"
           onClick={() => void loadMore()}

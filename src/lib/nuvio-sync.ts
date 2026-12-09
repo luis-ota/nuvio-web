@@ -9,7 +9,6 @@ import { isDemoId } from './demo';
 import {
   applyProgressEntries,
   getState,
-  removeFromList,
   removeProgress,
   replaceHistory,
   replaceMyList,
@@ -124,6 +123,16 @@ function notify(): void {
   listeners.forEach((fn) => fn());
 }
 function setState(patch: Partial<NuvioSyncState>): void {
+  // Skip no-op patches so unchanged state keeps its identity and
+  // useSyncExternalStore subscribers are not re-rendered needlessly.
+  let changed = false;
+  for (const key of Object.keys(patch) as Array<keyof NuvioSyncState>) {
+    if (!Object.is(syncState[key], patch[key])) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
   syncState = { ...syncState, ...patch };
   notify();
 }
@@ -133,8 +142,9 @@ function subscribeState(fn: () => void): () => void {
     listeners.delete(fn);
   };
 }
+const getSyncSnapshot = (): NuvioSyncState => syncState;
 export function useNuvioSyncState(): NuvioSyncState {
-  return useSyncExternalStore(subscribeState, () => syncState, () => syncState);
+  return useSyncExternalStore(subscribeState, getSyncSnapshot, getSyncSnapshot);
 }
 
 export function getSyncState(): NuvioSyncState {
@@ -150,14 +160,20 @@ export function setSyncConfig(url: string, anonKey: string): void {
   setState({ config });
 }
 
+let cachedClientId: string | null = null;
+
 function clientId(): string {
+  if (cachedClientId) return cachedClientId;
   let id: string | null = null;
   try {
     id = localStorage.getItem(CLIENT_ID_KEY);
   } catch {
     /* ignore */
   }
-  if (id && id.length >= 16 && id.length <= 96) return id;
+  if (id && id.length >= 16 && id.length <= 96) {
+    cachedClientId = id;
+    return id;
+  }
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -167,6 +183,7 @@ function clientId(): string {
   } catch {
     /* ignore */
   }
+  cachedClientId = id;
   return id;
 }
 
@@ -195,7 +212,18 @@ function saveCursors(cursors: Cursors): void {
 // HTTP helpers (Supabase Auth + PostgREST RPC)
 // ---------------------------------------------------------------------------
 
-async function refreshSession(): Promise<boolean> {
+let refreshSessionInFlight: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  // Concurrent 401s share one token refresh instead of racing several.
+  if (refreshSessionInFlight) return refreshSessionInFlight;
+  refreshSessionInFlight = refreshSessionOnce().finally(() => {
+    refreshSessionInFlight = null;
+  });
+  return refreshSessionInFlight;
+}
+
+async function refreshSessionOnce(): Promise<boolean> {
   const session = syncState.session;
   if (!session?.refresh_token) return false;
   try {
@@ -348,6 +376,14 @@ export async function signOut(): Promise<void> {
     window.clearTimeout(addonTimer);
     addonTimer = null;
   }
+  if (pushMaxWaitTimer) {
+    window.clearTimeout(pushMaxWaitTimer);
+    pushMaxWaitTimer = null;
+  }
+  lastPushedAddonsKey = null;
+  lastLibraryState = null;
+  lastPullCompletedAt = 0;
+  pushPendingStructural = false;
   stopSyncListeners?.();
   stopSyncListeners = null;
   engineStarted = false;
@@ -511,24 +547,34 @@ async function pullLibraryDelta(): Promise<void> {
     });
     const rows = Array.isArray(events) ? events : [];
     if (rows.length === 0) break;
+    // Apply the whole page to one working copy seeded from fresh state
+    // and commit once per page. Per-event replaceMyList() would
+    // re-sanitize, JSON-persist, and notify all library subscribers for
+    // every single event. Seeding per page (after the await) keeps
+    // concurrent local changes between pages intact, as before.
+    const working = [...getState().myList];
+    let dirty = false;
     for (const event of [...rows].sort((a, b) => a.event_id - b.event_id)) {
       cursors.library = Math.max(cursors.library, event.event_id);
       if (isDemoId(event.content_id)) continue;
       if (event.operation.toLowerCase().includes('delet')) {
-        removeFromList(event.content_id);
+        const index = working.findIndex((i) => i.id === event.content_id);
+        if (index >= 0) {
+          working.splice(index, 1);
+          dirty = true;
+        }
       } else {
         const remote = libraryItemFromRemote(event);
-        const current = getState().myList;
-        const existing = current.find((i) => i.id === remote.id);
+        const index = working.findIndex((i) => i.id === remote.id);
+        const existing = index >= 0 ? working[index] : undefined;
         if (!existing || (remote.addedAt ?? 0) >= (existing.addedAt ?? 0)) {
-          replaceMyList(
-            existing
-              ? current.map((i) => (i.id === remote.id ? remote : i))
-              : [remote, ...current],
-          );
+          if (existing) working[index] = remote;
+          else working.unshift(remote);
+          dirty = true;
         }
       }
     }
+    if (dirty) replaceMyList(working);
     if (rows.length < 500) break;
   }
   saveCursors(cursors);
@@ -580,12 +626,15 @@ async function pullWatchedDelta(): Promise<void> {
     });
     const rows = Array.isArray(events) ? events : [];
     if (rows.length === 0) break;
+    // Seed from fresh state and commit once per page instead of
+    // replacing history after every page unconditionally.
     const byId = new Map(getState().history.map((h) => [h.id, h] as const));
+    let dirty = false;
     for (const event of [...rows].sort((a, b) => a.event_id - b.event_id)) {
       cursors.watched = Math.max(cursors.watched, event.event_id);
       if (isDemoId(event.content_id)) continue;
       if (event.operation.toLowerCase().includes('delet')) {
-        byId.delete(event.content_id);
+        if (byId.delete(event.content_id)) dirty = true;
       } else {
         const existing = byId.get(event.content_id);
         const watchedAt = event.watched_at ?? Date.now();
@@ -599,10 +648,11 @@ async function pullWatchedDelta(): Promise<void> {
             watchedAt,
           };
           byId.set(item.id, item);
+          dirty = true;
         }
       }
     }
-    replaceHistory([...byId.values()]);
+    if (dirty) replaceHistory([...byId.values()]);
     if (rows.length < 500) break;
   }
   saveCursors(cursors);
@@ -634,9 +684,50 @@ async function enrichProgressTitles(): Promise<void> {
 // Push: addons (full list) + library/progress/history (diff vs baseline)
 // ---------------------------------------------------------------------------
 
-async function pushAddons(): Promise<void> {
+function addonsPushKey(addons: InstalledAddon[]): string {
+  // Scope the fingerprint to user + profile: addon rows live per
+  // profile on the server, so a list already pushed for one profile
+  // must never make a profile switch skip its first upload.
+  const scope = `${syncState.session?.user_id ?? ''}|${syncState.profileId}|`;
+  return (
+    scope +
+    addons
+      .map(
+        (addon, index) =>
+          `${index}|${addon.manifestUrl}|${addon.enabled ? 1 : 0}|${addon.manifest.id ? addon.manifest.name : ''}`,
+      )
+      .join('\n')
+  );
+}
+
+let addonPushInFlight: Promise<void> | null = null;
+let addonPushQueued = false;
+
+function pushAddons(): Promise<void> {
+  // Overlapping calls share one upload; a change landing mid-upload
+  // re-runs once with the fresh list (sync_push_addons has no delta
+  // shape in the protocol this client speaks, so uploads stay full-list
+  // but are skipped entirely when the list is unchanged).
+  if (addonPushInFlight) {
+    addonPushQueued = true;
+    return addonPushInFlight;
+  }
+  addonPushInFlight = (async () => {
+    do {
+      addonPushQueued = false;
+      await pushAddonsOnce();
+    } while (addonPushQueued && syncState.session);
+  })().finally(() => {
+    addonPushInFlight = null;
+  });
+  return addonPushInFlight;
+}
+
+async function pushAddonsOnce(): Promise<void> {
   if (!syncState.session) return;
   const addons = getAddons();
+  const key = addonsPushKey(addons);
+  if (key === lastPushedAddonsKey) return;
   await rpc('sync_push_addons', {
     p_addons: addons.map((addon, index) => ({
       url: addon.manifestUrl,
@@ -647,23 +738,39 @@ async function pushAddons(): Promise<void> {
     p_profile_id: syncState.profileId,
     ...originParam(),
   });
+  lastPushedAddonsKey = key;
 }
 
 let baseline: LibraryState | null = null;
 let applyingRemote = false;
+// Fingerprint of the addon list last known to be on the server (pushed by
+// us or pulled as remote-wins during initial sync). Null = unknown, push.
+let lastPushedAddonsKey: string | null = null;
 
 function cloneState(state: LibraryState): LibraryState {
-  return JSON.parse(JSON.stringify(state)) as LibraryState;
+  // Spread-clone per item instead of a JSON round-trip of the whole
+  // library. Library-store commits are immutable (changed entries are
+  // always fresh objects), and per-item copies also isolate the
+  // baseline from any in-place mutation of live items.
+  const progress: Record<string, ProgressEntry> = {};
+  for (const [id, entry] of Object.entries(state.progress)) {
+    progress[id] = { ...entry };
+  }
+  return {
+    myList: state.myList.map((item) => ({ ...item })),
+    history: state.history.map((item) => ({ ...item })),
+    progress,
+  };
 }
 
-async function pushLibraryDiff(current: LibraryState): Promise<void> {
-  if (!baseline) return;
+async function pushLibraryDiff(current: LibraryState): Promise<boolean> {
+  if (!baseline) return false;
   const pid = syncState.profileId;
   const origin = originParam();
+  const base = baseline;
 
-  const deletes = baseline.myList.filter(
-    (item) => !current.myList.some((i) => i.id === item.id) && !isDemoId(item.id),
-  );
+  const currentIds = new Set(current.myList.map((item) => item.id));
+  const deletes = base.myList.filter((item) => !currentIds.has(item.id) && !isDemoId(item.id));
   if (deletes.length > 0) {
     await rpc('sync_delete_library_items', {
       p_keys: deletes.map((i) => ({ content_id: i.id, content_type: i.type ?? 'movie' })),
@@ -672,9 +779,10 @@ async function pushLibraryDiff(current: LibraryState): Promise<void> {
     });
   }
 
+  const prevById = new Map(base.myList.map((item) => [item.id, item] as const));
   const upserts = current.myList.filter((item) => {
     if (isDemoId(item.id)) return false;
-    const prev = baseline?.myList.find((i) => i.id === item.id);
+    const prev = prevById.get(item.id);
     return !prev || prev.addedAt !== item.addedAt || prev.title !== item.title;
   });
   if (upserts.length > 0) {
@@ -697,10 +805,11 @@ async function pushLibraryDiff(current: LibraryState): Promise<void> {
       ...origin,
     });
   }
+  return deletes.length > 0 || upserts.length > 0;
 }
 
-async function pushProgressDiff(current: LibraryState): Promise<void> {
-  if (!baseline) return;
+async function pushProgressDiff(current: LibraryState): Promise<boolean> {
+  if (!baseline) return false;
   const pid = syncState.profileId;
   const origin = originParam();
 
@@ -748,16 +857,17 @@ async function pushProgressDiff(current: LibraryState): Promise<void> {
       ...origin,
     });
   }
+  return deleteKeys.length > 0 || entries.length > 0;
 }
 
-async function pushWatchedDiff(current: LibraryState): Promise<void> {
-  if (!baseline) return;
+async function pushWatchedDiff(current: LibraryState): Promise<boolean> {
+  if (!baseline) return false;
   const pid = syncState.profileId;
   const origin = originParam();
+  const base = baseline;
 
-  const deletes = baseline.history.filter(
-    (item) => !current.history.some((h) => h.id === item.id) && !isDemoId(item.id),
-  );
+  const currentIds = new Set(current.history.map((item) => item.id));
+  const deletes = base.history.filter((item) => !currentIds.has(item.id) && !isDemoId(item.id));
   if (deletes.length > 0) {
     await rpc('sync_delete_watched_items', {
       p_keys: deletes.map((i) => ({ content_id: i.id })),
@@ -766,9 +876,10 @@ async function pushWatchedDiff(current: LibraryState): Promise<void> {
     });
   }
 
+  const prevById = new Map(base.history.map((item) => [item.id, item] as const));
   const upserts = current.history.filter((item) => {
     if (isDemoId(item.id)) return false;
-    const prev = baseline?.history.find((h) => h.id === item.id);
+    const prev = prevById.get(item.id);
     return !prev || prev.watchedAt !== item.watchedAt;
   });
   if (upserts.length > 0) {
@@ -785,18 +896,47 @@ async function pushWatchedDiff(current: LibraryState): Promise<void> {
       ...origin,
     });
   }
+  return deletes.length > 0 || upserts.length > 0;
 }
 
-async function pushDiffNow(): Promise<void> {
+let pushInFlight: Promise<void> | null = null;
+let pushQueued = false;
+
+function pushDiffNow(): Promise<void> {
+  // Overlapping flushes share one run; a change landing mid-push re-runs
+  // once against the fresh state instead of racing parallel uploads
+  // that could clobber the baseline.
+  if (pushInFlight) {
+    pushQueued = true;
+    return pushInFlight;
+  }
+  pushInFlight = (async () => {
+    do {
+      pushQueued = false;
+      await pushDiffOnce();
+    } while (pushQueued && syncState.session && !applyingRemote);
+  })().finally(() => {
+    pushInFlight = null;
+  });
+  return pushInFlight;
+}
+
+async function pushDiffOnce(): Promise<void> {
   if (!syncState.session || applyingRemote || !baseline) return;
   const current = getState();
   try {
-    await pushProgressDiff(current);
-    await pushLibraryDiff(current);
-    await pushWatchedDiff(current);
+    const pushedProgress = await pushProgressDiff(current);
+    const pushedLibrary = await pushLibraryDiff(current);
+    const pushedWatched = await pushWatchedDiff(current);
+    if (!pushedProgress && !pushedLibrary && !pushedWatched) {
+      // Nothing reached the server: keep the baseline and state identity
+      // untouched instead of cloning the library and notifying anyway.
+      if (syncState.error) setState({ error: null });
+      return;
+    }
+    if (!syncState.session) return;
     baseline = cloneState(current);
     setState({ lastSyncAt: Date.now(), error: null });
-    saveCursors(loadCursors());
   } catch (err) {
     setState({
       error: err instanceof Error ? `Couldn't push changes: ${err.message}` : "Couldn't push changes.",
@@ -839,12 +979,22 @@ async function ensureProfile(): Promise<RemoteProfile[]> {
   return profiles;
 }
 
-let initialSyncRunning = false;
+let initialSyncInFlight: Promise<void> | null = null;
 
-async function initialSync(): Promise<void> {
-  if (!syncState.session || initialSyncRunning) return;
-  initialSyncRunning = true;
+function initialSync(): Promise<void> {
+  // Concurrent callers (sign-in, resume-on-load, profile switch) share
+  // the single in-flight run and all await the real completion.
+  if (!syncState.session) return Promise.resolve();
+  if (initialSyncInFlight) return initialSyncInFlight;
+  initialSyncInFlight = runInitialSync().finally(() => {
+    initialSyncInFlight = null;
+  });
+  return initialSyncInFlight;
+}
+
+async function runInitialSync(): Promise<void> {
   setState({ busy: true, error: null });
+  lastPushedAddonsKey = null;
   try {
     const profiles = await ensureProfile();
     const wanted = syncState.profileId;
@@ -895,6 +1045,9 @@ async function initialSync(): Promise<void> {
           });
         }
         replaceAddons(installed);
+        // Remote addons are already on the server: remember their
+        // fingerprint so the first engine addon push does not re-upload.
+        lastPushedAddonsKey = addonsPushKey(installed);
       } else if (getAddons().length > 0) {
         await pushAddons();
       }
@@ -934,20 +1087,38 @@ async function initialSync(): Promise<void> {
       applyingRemote = false;
     }
 
-    baseline = cloneState(getState());
-    setState({ lastSyncAt: Date.now(), error: null });
+    if (syncState.session) {
+      baseline = cloneState(getState());
+      lastPullCompletedAt = Date.now();
+      setState({ lastSyncAt: Date.now(), error: null });
+    }
   } catch (err) {
     setState({
       error: err instanceof Error ? err.message : 'Initial sync failed.',
     });
     throw err instanceof Error ? err : new Error('Initial sync failed.');
   } finally {
-    initialSyncRunning = false;
     setState({ busy: false });
   }
 }
 
-export async function pullDeltasNow(): Promise<void> {
+let pullInFlight: Promise<void> | null = null;
+let lastPullCompletedAt = 0;
+
+export function pullDeltasNow(): Promise<void> {
+  // Foreground events (window focus + visibilitychange) routinely fire
+  // back-to-back; concurrent callers share the single in-flight pull
+  // instead of racing duplicate delta fetches on the same cursors.
+  if (pullInFlight) return pullInFlight;
+  if (!syncState.session) return Promise.resolve();
+  pullInFlight = pullDeltasOnce().finally(() => {
+    pullInFlight = null;
+    lastPullCompletedAt = Date.now();
+  });
+  return pullInFlight;
+}
+
+async function pullDeltasOnce(): Promise<void> {
   if (!syncState.session) return;
   setState({ busy: true, error: null });
   applyingRemote = true;
@@ -955,6 +1126,7 @@ export async function pullDeltasNow(): Promise<void> {
     await pullLibraryDelta();
     await pullProgressDelta();
     await pullWatchedDelta();
+    if (!syncState.session) return;
     baseline = cloneState(getState());
     setState({ lastSyncAt: Date.now(), error: null });
   } catch (err) {
@@ -969,52 +1141,136 @@ export async function pullDeltasNow(): Promise<void> {
 
 let engineStarted = false;
 let pushTimer: number | null = null;
+let pushMaxWaitTimer: number | null = null;
 let addonTimer: number | null = null;
 let stopSyncListeners: (() => void) | null = null;
+let lastLibraryState: LibraryState | null = null;
 
-function schedulePush(): void {
-  if (pushTimer) window.clearTimeout(pushTimer);
-  pushTimer = window.setTimeout(() => {
+// Structural changes (My List / history) flush quickly as before.
+// Progress-only ticks (the player saves every ~5s while playing) are
+// coalesced: a trailing debounce well above the tick interval, capped
+// by a max-wait so remote progress still lands during long playback.
+// Pausing stops the ticks, so the trailing debounce flushes shortly
+// after; hiding the tab or unloading flushes immediately (see below).
+const STRUCTURAL_PUSH_DEBOUNCE_MS = 1500;
+const PROGRESS_PUSH_DEBOUNCE_MS = 10_000;
+const PROGRESS_PUSH_MAX_WAIT_MS = 45_000;
+const ADDON_PUSH_DEBOUNCE_MS = 1000;
+// Foreground pulls (focus / become visible) are throttled; explicit
+// pullDeltasNow() calls from the UI still run immediately.
+const FOREGROUND_PULL_MIN_INTERVAL_MS = 30_000;
+
+let pushPendingStructural = false;
+
+function clearPushTimers(): void {
+  if (pushTimer) {
+    window.clearTimeout(pushTimer);
     pushTimer = null;
-    void pushDiffNow();
-  }, 1500);
+  }
+  if (pushMaxWaitTimer) {
+    window.clearTimeout(pushMaxWaitTimer);
+    pushMaxWaitTimer = null;
+  }
+  pushPendingStructural = false;
+}
+
+function flushScheduledPush(): void {
+  clearPushTimers();
+  void pushDiffNow();
+}
+
+function schedulePush(structural: boolean): void {
+  if (structural) pushPendingStructural = true;
+  if (pushTimer) window.clearTimeout(pushTimer);
+  // A pending structural change keeps the fast debounce even if a
+  // progress tick lands before it fires; progress-only pushes never
+  // delay a structural one.
+  pushTimer = window.setTimeout(
+    flushScheduledPush,
+    pushPendingStructural ? STRUCTURAL_PUSH_DEBOUNCE_MS : PROGRESS_PUSH_DEBOUNCE_MS,
+  );
+  if (!pushPendingStructural && !pushMaxWaitTimer) {
+    pushMaxWaitTimer = window.setTimeout(flushScheduledPush, PROGRESS_PUSH_MAX_WAIT_MS);
+  }
+}
+
+function runScheduledAddonPush(): void {
+  if (!syncState.session || applyingRemote) return;
+  void pushAddons()
+    .then(() => setState({ lastSyncAt: Date.now(), error: null }))
+    .catch((err: unknown) =>
+      setState({
+        error: err instanceof Error ? `Couldn't sync addons: ${err.message}` : "Couldn't sync addons.",
+      }),
+    );
 }
 
 function scheduleAddonPush(): void {
   if (addonTimer) window.clearTimeout(addonTimer);
   addonTimer = window.setTimeout(() => {
     addonTimer = null;
-    if (!syncState.session || applyingRemote) return;
-    void pushAddons()
-      .then(() => setState({ lastSyncAt: Date.now(), error: null }))
-      .catch((err: unknown) =>
-        setState({
-          error: err instanceof Error ? `Couldn't sync addons: ${err.message}` : "Couldn't sync addons.",
-        }),
-      );
-  }, 1000);
+    runScheduledAddonPush();
+  }, ADDON_PUSH_DEBOUNCE_MS);
+}
+
+function flushPendingSync(): void {
+  // Tab hidden / page unloading: background timers may be throttled or
+  // killed, so push whatever is pending right now instead of waiting
+  // for a debounce that may never fire. Local state is already
+  // persisted by the library store either way.
+  const hadAddonPending = addonTimer !== null;
+  clearPushTimers();
+  if (addonTimer) {
+    window.clearTimeout(addonTimer);
+    addonTimer = null;
+  }
+  if (!syncState.session || applyingRemote) return;
+  void pushDiffNow();
+  if (hadAddonPending) runScheduledAddonPush();
+}
+
+function requestForegroundPull(): void {
+  if (!syncState.session || applyingRemote || pullInFlight) return;
+  if (Date.now() - lastPullCompletedAt < FOREGROUND_PULL_MIN_INTERVAL_MS) return;
+  void pullDeltasNow();
 }
 
 export function startSyncEngine(): void {
   if (engineStarted || !syncState.session) return;
   engineStarted = true;
   baseline = cloneState(getState());
+  lastLibraryState = getState();
   const unsubLib = subscribeLibrary(() => {
-    if (!applyingRemote && syncState.session) schedulePush();
+    const current = getState();
+    // Progress ticks only replace the progress record; My List and
+    // history changes get the fast structural debounce.
+    const structural =
+      !lastLibraryState ||
+      current.myList !== lastLibraryState.myList ||
+      current.history !== lastLibraryState.history;
+    lastLibraryState = current;
+    if (!applyingRemote && syncState.session) schedulePush(structural);
   });
   const unsubAddons = subscribeAddons(() => {
     if (!applyingRemote && syncState.session) scheduleAddonPush();
   });
   const onFocus = () => {
-    if (document.visibilityState === 'visible') void pullDeltasNow();
+    if (document.visibilityState === 'visible') requestForegroundPull();
   };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') flushPendingSync();
+    else requestForegroundPull();
+  };
+  const onPageHide = () => flushPendingSync();
   window.addEventListener('focus', onFocus);
-  document.addEventListener('visibilitychange', onFocus);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pagehide', onPageHide);
   stopSyncListeners = () => {
     unsubLib();
     unsubAddons();
     window.removeEventListener('focus', onFocus);
-    document.removeEventListener('visibilitychange', onFocus);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', onPageHide);
   };
 }
 
